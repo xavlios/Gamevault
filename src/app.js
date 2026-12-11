@@ -5,9 +5,12 @@ import { randomBytes, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { STATUSES } from './db.js';
 import { loginUrl, verifyAssertion } from './steam.js';
+import { encrypt } from './secrets.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
 const SESSION_DAYS = 30;
+const INVITE_DAYS = 7;
+const STEAM_ID = /^\d{17}$/;
 
 const log = (event, details = {}) => console.warn(JSON.stringify({ at: new Date().toISOString(), event, ...details }));
 const hash = (token) => createHash('sha256').update(token).digest('hex');
@@ -35,13 +38,16 @@ function httpError(status, message) {
   return Object.assign(new Error(message), { status, expose: true });
 }
 
-export function createApp({ config, db, steam, syncFn }) {
+// steamFor(steamId) returns a Steam API client using that user's own key if they saved one, else the server's.
+// checkKey(key, steamId) resolves true if Steam accepts the key.
+export function createApp({ config, db, steamFor, syncFn, checkKey, verifyLogin = verifyAssertion }) {
   const app = express();
   app.set('trust proxy', config.trustProxy);
   app.disable('x-powered-by');
 
   const cookieName = config.secure ? '__Host-gv_session' : 'gv_session';
   const stateCookie = config.secure ? '__Host-gv_state' : 'gv_state';
+  const inviteCookie = config.secure ? '__Host-gv_invite' : 'gv_invite';
   const cookieAttrs = `Path=/; HttpOnly; SameSite=Lax${config.secure ? '; Secure' : ''}`;
 
   const syncing = new Set();
@@ -53,7 +59,12 @@ export function createApp({ config, db, steam, syncFn }) {
     syncErrors.delete(steamId);
     syncFn(steamId)
       .then((result) => { if (result?.private) syncErrors.set(steamId, 'Your Steam game details are private. Set them to public in Steam privacy settings, then sync again.'); })
-      .catch((err) => { log('sync_failed', { steamId, error: err.message }); syncErrors.set(steamId, 'Sync failed. Steam may be down; try again in a few minutes.'); })
+      .catch((err) => {
+        log('sync_failed', { steamId, error: err.message });
+        syncErrors.set(steamId, err.status === 401 || err.status === 403
+          ? 'Steam rejected the API key used for your sync. Check or remove your key in Settings.'
+          : 'Sync failed. Steam may be down; try again in a few minutes.');
+      })
       .finally(() => syncing.delete(steamId));
   }
 
@@ -88,7 +99,7 @@ export function createApp({ config, db, steam, syncFn }) {
     const token = parseCookies(req.headers.cookie)[cookieName];
     if (token) {
       req.user = db.prepare(`
-        SELECT u.* FROM sessions s JOIN users u ON u.steam_id = s.steam_id
+        SELECT u.* FROM sessions s JOIN users u ON u.steam_id = s.steam_id JOIN members m ON m.steam_id = s.steam_id
         WHERE s.token_hash = ? AND s.expires_at > ?`).get(hash(token), Date.now());
     }
     next();
@@ -113,28 +124,56 @@ export function createApp({ config, db, steam, syncFn }) {
     res.redirect(loginUrl(config.baseUrl, state));
   });
 
+  // An invite link stores its token in a short-lived cookie, then sends the person through Steam sign-in.
+  app.get('/invite/:token', authLimiter, (req, res) => {
+    const token = req.params.token;
+    const ok = /^[A-Za-z0-9_-]{43}$/.test(token) && db.prepare(
+      'SELECT 1 FROM invites WHERE token_hash = ? AND used_by IS NULL AND expires_at > ?').get(hash(token), Date.now());
+    if (!ok) {
+      log('invite_invalid', { ip: req.ip });
+      return res.redirect('/?error=invite');
+    }
+    res.setHeader('Set-Cookie', `${inviteCookie}=${token}; Max-Age=900; ${cookieAttrs}`);
+    res.redirect('/auth/steam');
+  });
+
+  // Marks the invite used and adds the member in one transaction, so a link can only ever be used once.
+  const redeemInvite = db.transaction((token, steamId) => {
+    const now = Date.now();
+    const invite = db.prepare('SELECT id, created_by FROM invites WHERE token_hash = ? AND used_by IS NULL AND expires_at > ?').get(hash(token), now);
+    if (!invite) return false;
+    db.prepare('UPDATE invites SET used_by = ?, used_at = ? WHERE id = ?').run(steamId, now, invite.id);
+    db.prepare('INSERT OR IGNORE INTO members (steam_id, added_at, added_by) VALUES (?, ?, ?)').run(steamId, now, invite.created_by);
+    return true;
+  });
+
   app.get('/auth/steam/return', authLimiter, async (req, res) => {
-    const state = parseCookies(req.headers.cookie)[stateCookie];
-    const clear = `${stateCookie}=; Max-Age=0; ${cookieAttrs}`;
+    const cookies = parseCookies(req.headers.cookie);
+    const state = cookies[stateCookie];
+    const clear = [`${stateCookie}=; Max-Age=0; ${cookieAttrs}`, `${inviteCookie}=; Max-Age=0; ${cookieAttrs}`];
     if (!state || req.query.state !== state) {
       log('login_bad_state', { ip: req.ip });
       res.setHeader('Set-Cookie', clear);
       return res.redirect('/?error=login');
     }
 
-    const steamId = await verifyAssertion(req.query, config.baseUrl, state);
+    const steamId = await verifyLogin(req.query, config.baseUrl, state);
     if (!steamId) {
       log('login_verify_failed', { ip: req.ip });
       res.setHeader('Set-Cookie', clear);
       return res.redirect('/?error=login');
     }
-    if (!config.allowedSteamIds.has(steamId)) {
+    const isMember = (id) => !!db.prepare('SELECT 1 FROM members WHERE steam_id = ?').get(id);
+    if (!isMember(steamId) && cookies[inviteCookie]) {
+      if (redeemInvite(cookies[inviteCookie], steamId)) log('invite_redeemed', { steamId });
+    }
+    if (!isMember(steamId)) {
       log('login_not_allowed', { ip: req.ip, steamId });
       res.setHeader('Set-Cookie', clear);
       return res.redirect('/?error=not-allowed');
     }
 
-    const profile = (await steam.summary(steamId).catch(() => null)) || { name: 'Steam user', avatar: null };
+    const profile = (await steamFor(steamId).summary(steamId).catch(() => null)) || { name: 'Steam user', avatar: null };
     db.prepare(`INSERT INTO users (steam_id, name, avatar) VALUES (?, ?, ?)
       ON CONFLICT(steam_id) DO UPDATE SET name = excluded.name, avatar = excluded.avatar`).run(steamId, profile.name, profile.avatar);
 
@@ -143,7 +182,7 @@ export function createApp({ config, db, steam, syncFn }) {
     db.prepare('INSERT INTO sessions (token_hash, steam_id, expires_at) VALUES (?, ?, ?)')
       .run(hash(token), steamId, Date.now() + SESSION_DAYS * 86_400_000);
 
-    res.setHeader('Set-Cookie', [clear, `${cookieName}=${token}; Max-Age=${SESSION_DAYS * 86_400}; ${cookieAttrs}`]);
+    res.setHeader('Set-Cookie', [...clear, `${cookieName}=${token}; Max-Age=${SESSION_DAYS * 86_400}; ${cookieAttrs}`]);
     const user = db.prepare('SELECT last_sync FROM users WHERE steam_id = ?').get(steamId);
     if (!user.last_sync) startSync(steamId);
     res.redirect('/');
@@ -164,8 +203,24 @@ export function createApp({ config, db, steam, syncFn }) {
     const u = req.user;
     res.json({
       steamId: u.steam_id, name: u.name, avatar: u.avatar, lastSync: u.last_sync,
-      syncing: syncing.has(u.steam_id), syncError: syncErrors.get(u.steam_id) || null
+      syncing: syncing.has(u.steam_id), syncError: syncErrors.get(u.steam_id) || null,
+      isOwner: u.steam_id === config.ownerSteamId, hasOwnKey: !!u.api_key_enc
     });
+  });
+
+  // A user's own Steam API key. Checked with Steam before saving, stored encrypted, never sent back.
+  api.put('/me/api-key', async (req, res) => {
+    const key = text(req.body.key, 'API key', 64, { required: true });
+    if (!/^[A-F0-9]{32}$/i.test(key)) throw httpError(400, 'A Steam API key is 32 letters and numbers');
+    if (!(await checkKey(key, req.user.steam_id))) throw httpError(400, 'Steam did not accept that key');
+    db.prepare('UPDATE users SET api_key_enc = ? WHERE steam_id = ?').run(encrypt(config.secretKey, key, req.user.steam_id), req.user.steam_id);
+    log('api_key_saved', { steamId: req.user.steam_id });
+    res.json({ ok: true });
+  });
+
+  api.delete('/me/api-key', (req, res) => {
+    db.prepare('UPDATE users SET api_key_enc = NULL WHERE steam_id = ?').run(req.user.steam_id);
+    res.json({ ok: true });
   });
 
   api.post('/sync', syncLimiter, (req, res) => {
@@ -189,8 +244,8 @@ export function createApp({ config, db, steam, syncFn }) {
     if (!game) throw httpError(404, 'Game not found in your library');
 
     const [mine, global] = await Promise.all([
-      steam.achievements(req.user.steam_id, appid).catch(() => []),
-      steam.globalPercentages(appid)
+      steamFor(req.user.steam_id).achievements(req.user.steam_id, appid).catch(() => []),
+      steamFor(req.user.steam_id).globalPercentages(appid)
     ]);
     const achievements = mine
       .map((a) => ({
@@ -262,6 +317,73 @@ export function createApp({ config, db, steam, syncFn }) {
     res.json({ ok: true });
   });
 
+  // ---- Admin (owner only) ----
+  const admin = express.Router();
+  admin.use((req, res, next) => {
+    if (req.user.steam_id === config.ownerSteamId) return next();
+    log('admin_denied', { ip: req.ip, steamId: req.user.steam_id, path: req.path });
+    res.status(403).json({ error: 'Only the owner can do that' });
+  });
+  const steamIdParam = (value) => {
+    if (typeof value !== 'string' || !STEAM_ID.test(value.trim())) throw httpError(400, 'A SteamID64 is 17 digits');
+    return value.trim();
+  };
+
+  admin.get('/members', (req, res) => {
+    const rows = db.prepare(`SELECT m.steam_id, m.added_at, m.added_by, u.name, u.avatar, u.last_sync, (u.api_key_enc IS NOT NULL) AS own_key
+      FROM members m LEFT JOIN users u ON u.steam_id = m.steam_id ORDER BY m.added_at`).all();
+    res.json(rows.map((r) => ({ ...r, own_key: !!r.own_key, is_owner: r.steam_id === config.ownerSteamId })));
+  });
+
+  admin.post('/members', (req, res) => {
+    const steamId = steamIdParam(req.body.steamId);
+    db.prepare('INSERT OR IGNORE INTO members (steam_id, added_at, added_by) VALUES (?, ?, ?)').run(steamId, Date.now(), req.user.steam_id);
+    log('member_added', { steamId, by: req.user.steam_id });
+    res.status(201).json({ ok: true });
+  });
+
+  // Removing access signs the person out everywhere. With ?purge=1 their games, notes and watchlist are deleted too.
+  admin.delete('/members/:steamId', (req, res) => {
+    const steamId = steamIdParam(req.params.steamId);
+    if (steamId === config.ownerSteamId) throw httpError(400, 'The owner cannot be removed');
+    const purge = req.query.purge === '1';
+    const removed = db.transaction(() => {
+      const { changes } = db.prepare('DELETE FROM members WHERE steam_id = ?').run(steamId);
+      db.prepare('DELETE FROM sessions WHERE steam_id = ?').run(steamId);
+      if (purge) db.prepare('DELETE FROM users WHERE steam_id = ?').run(steamId);
+      return changes;
+    })();
+    if (!removed) throw httpError(404, 'Not a member');
+    log('member_removed', { steamId, by: req.user.steam_id, purge });
+    res.json({ ok: true });
+  });
+
+  admin.get('/invites', (req, res) => {
+    res.json(db.prepare(`SELECT i.id, i.note, i.created_at, i.expires_at, i.used_by, i.used_at, u.name AS used_by_name
+      FROM invites i LEFT JOIN users u ON u.steam_id = i.used_by ORDER BY i.created_at DESC LIMIT 50`).all());
+  });
+
+  // The link is shown once; only its hash is stored.
+  admin.post('/invites', (req, res) => {
+    const note = text(req.body.note, 'Note', 100) ?? '';
+    const pending = db.prepare('SELECT COUNT(*) AS n FROM invites WHERE used_by IS NULL AND expires_at > ?').get(Date.now()).n;
+    if (pending >= 20) throw httpError(400, 'You have 20 unused invites. Revoke some first.');
+    const token = randomBytes(32).toString('base64url');
+    const expiresAt = Date.now() + INVITE_DAYS * 86_400_000;
+    const { lastInsertRowid } = db.prepare('INSERT INTO invites (token_hash, note, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?)')
+      .run(hash(token), note, req.user.steam_id, Date.now(), expiresAt);
+    log('invite_created', { id: Number(lastInsertRowid) });
+    res.status(201).json({ id: Number(lastInsertRowid), url: `${config.baseUrl}/invite/${token}`, expiresAt });
+  });
+
+  admin.delete('/invites/:id', (req, res) => {
+    if (!/^\d{1,12}$/.test(req.params.id)) throw httpError(400, 'Bad id');
+    const { changes } = db.prepare('DELETE FROM invites WHERE id = ? AND used_by IS NULL').run(Number(req.params.id));
+    if (!changes) throw httpError(404, 'No unused invite with that id');
+    res.json({ ok: true });
+  });
+
+  api.use('/admin', admin);
   app.use('/api', api);
   app.use(express.static(PUBLIC_DIR, { index: 'index.html' }));
 

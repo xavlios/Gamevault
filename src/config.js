@@ -1,4 +1,6 @@
 // Reads and checks every environment variable once, at startup. Fails fast on anything missing or malformed.
+const STEAM_ID = /^\d{17}$/;
+
 export function loadConfig(env = process.env) {
   const errors = [];
 
@@ -13,10 +15,17 @@ export function loadConfig(env = process.env) {
     errors.push('BASE_URL must be the full URL people open, e.g. https://gamevault.example.com');
   }
 
-  const allowed = (env.ALLOWED_STEAM_IDS || '').split(',').map((s) => s.trim()).filter(Boolean);
-  if (!allowed.length || !allowed.every((id) => /^\d{17}$/.test(id))) {
-    errors.push('ALLOWED_STEAM_IDS must be a comma-separated list of 17-digit SteamID64s');
+  const owner = env.OWNER_STEAM_ID?.trim();
+  if (!owner || !STEAM_ID.test(owner)) errors.push('OWNER_STEAM_ID must be your 17-digit SteamID64');
+
+  const secret = env.SECRET_KEY?.trim();
+  if (!secret || !/^[a-f0-9]{64}$/i.test(secret)) {
+    errors.push('SECRET_KEY must be 64 hex characters. Generate one with: node -e "console.log(require(\'crypto\').randomBytes(32).toString(\'hex\'))"');
   }
+
+  // Optional: extra members added at startup. Most people are added with invite links instead.
+  const allowed = (env.ALLOWED_STEAM_IDS || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (!allowed.every((id) => STEAM_ID.test(id))) errors.push('ALLOWED_STEAM_IDS must be a comma-separated list of 17-digit SteamID64s');
 
   const port = Number(env.PORT || 3000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) errors.push('PORT must be a number between 1 and 65535');
@@ -27,7 +36,9 @@ export function loadConfig(env = process.env) {
     steamApiKey,
     baseUrl: baseUrl.origin,
     secure: baseUrl.protocol === 'https:',
-    allowedSteamIds: new Set(allowed),
+    ownerSteamId: owner,
+    secretKey: Buffer.from(secret, 'hex'),
+    seedMembers: allowed,
     port,
     host: env.HOST || '127.0.0.1',
     dbPath: env.DB_PATH || 'data/gamevault.db',

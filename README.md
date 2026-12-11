@@ -9,6 +9,9 @@ A self-hosted home for your games: your Steam library with playtime, achievement
 - **Statuses and notes:** mark each game Backlog, Playing, Finished or Dropped, and keep private notes on it.
 - **Game page:** achievements sorted rarest first, and friends on the same server who also played it.
 - **Watchlist:** track games that aren't in your Steam library (unreleased, other platforms, jam games) with release date, platforms and notes.
+- **Invite links:** the owner sends friends one-time links that expire after 7 days. No config edits or restarts.
+- **Admin page:** the owner can add or remove people at any time. Removing someone signs them out immediately.
+- **Bring your own API key:** each person can save their own Steam API key, so their syncs don't use the owner's.
 
 Planned: game database search for the watchlist (IGDB), How Long to Beat times, release-date alerts.
 
@@ -39,9 +42,9 @@ npm ci
 2. For the domain, enter the domain you will host Gamevault on (or `localhost` for testing).
 3. Copy the 32-character key. Treat it like a password: never commit it, post it or put it in front-end code. If it ever leaks, revoke it on the same page and generate a new one.
 
-### 3. Find the SteamIDs to allow
+### 3. Find your SteamID
 
-Gamevault only lets in the Steam accounts you list. Each one is a 17-digit SteamID64 (starts with `7656`). Look yours and your friends' up at https://steamid.io by pasting a profile link.
+You need your own 17-digit SteamID64 (starts with `7656`). Paste your Steam profile link into https://steamid.io to get it. That makes you the **owner**. Friends don't need to be listed anywhere: you invite them from the Admin page after setup.
 
 ### 4. Configure
 
@@ -55,13 +58,17 @@ Edit `.env`:
 |---|---|---|
 | `STEAM_API_KEY` | Yes | Your 32-character Steam Web API key |
 | `BASE_URL` | Yes | The exact URL people open, no trailing slash, e.g. `https://gamevault.example.com` |
-| `ALLOWED_STEAM_IDS` | Yes | Comma-separated SteamID64s allowed to sign in |
+| `OWNER_STEAM_ID` | Yes | Your SteamID64. The owner gets the Admin page and can't be removed |
+| `SECRET_KEY` | Yes | 64 hex characters that encrypt members' saved API keys. Generate with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+| `ALLOWED_STEAM_IDS` | No | Extra SteamID64s to add as members at startup, comma-separated. Usually you use invite links instead |
 | `PORT` | No | Port to listen on (default `3000`) |
 | `HOST` | No | Address to listen on (default `127.0.0.1`, only reachable through your reverse proxy) |
 | `DB_PATH` | No | SQLite database file (default `data/gamevault.db`) |
 | `TRUST_PROXY` | No | `loopback` when Caddy runs on the same machine (default); otherwise your proxy's IP |
 
 On Linux, lock the file down so only you can read it: `chmod 600 .env`.
+
+Back up `SECRET_KEY` somewhere safe, such as a password manager. If it's lost or changed, members' saved API keys can't be decrypted: Gamevault falls back to your key for them until they re-enter theirs.
 
 The app checks every variable at startup and refuses to start, with a clear message, if one is missing or malformed.
 
@@ -71,7 +78,7 @@ The app checks every variable at startup and refuses to start, with a clear mess
 npm start
 ```
 
-Open `BASE_URL` and click **Sign in through Steam**. Your library syncs automatically on first sign-in.
+Open `BASE_URL` and click **Sign in through Steam**. Your library syncs automatically on first sign-in, and you'll see an **Admin** link in the menu.
 
 Each person's Steam profile must have **Game details** set to **Public** (Steam → Profile → Edit Profile → Privacy Settings), or their library syncs empty. Gamevault shows a message when that happens.
 
@@ -129,13 +136,31 @@ npm audit --omit=dev
 sudo systemctl restart gamevault
 ```
 
+**Upgrading from 0.1 to 0.2:** add `OWNER_STEAM_ID` and `SECRET_KEY` to your `.env` (see `.env.example`) before restarting, or Gamevault will refuse to start and tell you what's missing. Everyone already in `ALLOWED_STEAM_IDS` stays a member, and the database updates itself.
+
 ### Backups
 
 Everything (users, statuses, notes, watchlist) lives in the `data/` folder. Back it up regularly. Steam data can always be re-synced; your notes and statuses cannot.
 
-### Adding or removing a friend
+### Inviting and removing friends
 
-Edit `ALLOWED_STEAM_IDS` in `.env` and restart. Someone removed from the list can't sign in again. Their existing session ends when it expires (30 days), or sooner if you delete their row from the `sessions` table.
+Everything happens on the **Admin** page, which only the owner sees.
+
+- **Invite:** click **Create invite link**, add an optional note such as who it's for, and send the link. It works for one person, once, and expires after 7 days. They click it, sign in through Steam, and they're in. The link is shown only once, so copy it straight away.
+- **Revoke:** an unused invite can be revoked from the invite list.
+- **Add directly:** type someone's SteamID64 under **Add by SteamID64** if you'd rather not send a link.
+- **Remove:** **Remove** signs the person out everywhere immediately and stops them signing in again. Their library, notes and watchlist are kept, so adding them back restores everything. **Remove + delete data** also deletes all of their data permanently.
+
+The owner can't be removed. To hand a server to someone else, change `OWNER_STEAM_ID` and restart.
+
+### Members' own Steam API keys
+
+By default, every sync uses the owner's `STEAM_API_KEY`. Any member can open **Settings** and save their own key instead (from https://steamcommunity.com/dev/apikey). After that, their syncs and game pages use their key, and the owner's key is only used for them if they remove theirs.
+
+- Gamevault checks the key with Steam before saving it.
+- The key is encrypted with AES-256-GCM using `SECRET_KEY`, locked to that member's account, and never sent back to any browser, including theirs.
+- The Admin page shows whether each member uses their own key or the server key, but never the key itself.
+- Whoever runs the server could still decrypt saved keys, because they hold `SECRET_KEY`. Members should only add a key to a server whose owner they trust. A member can remove their key at any time, and can revoke it on Steam's site.
 
 ## Security
 
@@ -143,11 +168,12 @@ Every item on this checklist was reviewed for Gamevault. Items marked **tested**
 
 | Check | How Gamevault handles it |
 |---|---|
-| Authentication | Steam OpenID. A random one-time state value blocks forged logins, Steam itself confirms each login's signature, logins older than 5 minutes are rejected, and only `ALLOWED_STEAM_IDS` can get in. **Tested** |
-| API keys hidden | The Steam key lives only in `.env` on the server, is never sent to the browser and is never logged |
+| Authentication | Steam OpenID. A random one-time state value blocks forged logins, Steam itself confirms each login's signature, logins older than 5 minutes are rejected, and only members can get in. **Tested** |
+| Invite links | 256-bit random tokens, stored only as hashes, shown once, single-use and expiring after 7 days. Redeeming is one database transaction, so two people can't use the same link. At most 20 unused invites at a time. **Tested** |
+| API keys hidden | The server key lives only in `.env`. Members' own keys are checked with Steam, encrypted with AES-256-GCM and locked to their account, and never sent to any browser or logged. **Tested** |
 | Passwords hashed | Not applicable: Gamevault stores no passwords, because Steam handles sign-in |
 | Password reset links | Not applicable, for the same reason |
-| Secure session cookies | Random 256-bit tokens, stored only as SHA-256 hashes. Cookies are `HttpOnly` and `SameSite=Lax`, plus `Secure` with the `__Host-` prefix over HTTPS. They expire after 30 days |
+| Secure session cookies | Random 256-bit tokens, stored only as SHA-256 hashes. Cookies are `HttpOnly` and `SameSite=Lax`, plus `Secure` with the `__Host-` prefix over HTTPS. They expire after 30 days, and every request re-checks membership, so removing someone ends their access immediately. **Tested** |
 | CSRF protection | Any request that changes data must come from `BASE_URL`'s origin, with SameSite cookies as a second layer. **Tested** |
 | XSS blocked | The front end inserts data only as text, never as HTML. A strict Content-Security-Policy blocks inline scripts. **Tested** (a `<script>` note is stored and shown as plain text) |
 | Database locked down | The data folder is created owner-only (700, file 600). Every query is scoped to the signed-in user, so one person can't read or change another's data. **Tested** |
@@ -158,8 +184,8 @@ Every item on this checklist was reviewed for Gamevault. Items marked **tested**
 | Security headers | Helmet sets CSP, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and more. `X-Powered-By` is removed. **Tested** |
 | HTTPS enforced | HSTS and Secure cookies switch on automatically when `BASE_URL` is `https`. Caddy handles certificates |
 | Environment variables checked | All are validated at startup, and the app won't start if any are missing or malformed. **Tested** |
-| Suspicious activity logged | Failed or forged logins, accounts outside the allow list, blocked cross-site requests, rate-limit hits and server errors are logged as JSON lines to stderr |
-| Admin locked down | No admin panel or admin routes. Access is controlled only through `.env` on the server |
+| Suspicious activity logged | Failed or forged logins, sign-ins by non-members, invalid invite links, blocked admin access, blocked cross-site requests, rate-limit hits and server errors are logged as JSON lines to stderr. Invites created and used, members added and removed, and saved API keys are logged too |
+| Admin locked down | The Admin page and every `/api/admin` route check on the server that the request comes from `OWNER_STEAM_ID`. Anyone else gets 403 and is logged. The owner can't be removed. **Tested** |
 | File uploads | Not applicable: Gamevault accepts no uploads. JSON request bodies are capped at 32 KB |
 | Prices verified on server | Not applicable: nothing is bought or sold |
 | Debug mode off in production | Gamevault runs in production mode unless `NODE_ENV=development`. Browsers only ever get generic error messages, and details stay in the server log |
@@ -167,7 +193,7 @@ Every item on this checklist was reviewed for Gamevault. Items marked **tested**
 | Unused packages | None. Every dependency is used |
 | Exposed files | Only `public/` is served. `.env`, `data/`, database files and `node_modules/` are in `.gitignore` |
 | Git history scanned for secrets | Checked before the first commit: no keys, tokens or `.env` files in the repository |
-| Leaked keys revoked | No keys have leaked. If yours ever does, revoke it at https://steamcommunity.com/dev/apikey, put the new one in `.env` and restart |
+| Leaked keys revoked | No keys have leaked. If your Steam key ever does, revoke it at https://steamcommunity.com/dev/apikey, put the new one in `.env` and restart. If `SECRET_KEY` leaks, generate a new one and ask members to re-enter their keys (and revoke the old ones on Steam) |
 
 ### Known limits
 
@@ -194,6 +220,7 @@ src/
   config.js   reads and validates .env
   app.js      routes, sessions, security middleware
   steam.js    Steam OpenID login and Web API calls
+  secrets.js  encryption for members' saved API keys
   sync.js     pulls a library into SQLite
   db.js       SQLite schema
 public/       the web front end (plain HTML, CSS and JS)

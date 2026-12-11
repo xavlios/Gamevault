@@ -1,8 +1,9 @@
 import { loadConfig } from './config.js';
-import { openDb } from './db.js';
+import { openDb, seedMembers } from './db.js';
 import { createSteamApi } from './steam.js';
 import { createSync } from './sync.js';
 import { createApp } from './app.js';
+import { decrypt } from './secrets.js';
 
 let config;
 try {
@@ -15,8 +16,27 @@ try {
 if (!config.secure) console.warn('BASE_URL is plain http: cookies are not marked Secure. Put Gamevault behind Caddy with HTTPS before friends use it.');
 
 const db = openDb(config.dbPath);
-const steam = createSteamApi(config.steamApiKey);
-const app = createApp({ config, db, steam, syncFn: createSync(db, steam) });
+seedMembers(db, config.ownerSteamId, config.seedMembers);
+
+const serverSteam = createSteamApi(config.steamApiKey);
+const getKey = db.prepare('SELECT api_key_enc FROM users WHERE steam_id = ?');
+
+// Each user's own key when they saved one, otherwise the server owner's.
+function steamFor(steamId) {
+  const enc = steamId && getKey.get(steamId)?.api_key_enc;
+  const key = enc && decrypt(config.secretKey, enc, steamId);
+  return key ? createSteamApi(key) : serverSteam;
+}
+
+async function checkKey(key, steamId) {
+  try {
+    return !!(await createSteamApi(key).summary(steamId));
+  } catch {
+    return false;
+  }
+}
+
+const app = createApp({ config, db, steamFor, checkKey, syncFn: createSync(db, steamFor) });
 
 app.listen(config.port, config.host, () => {
   console.log(`Gamevault listening on http://${config.host}:${config.port} (public URL ${config.baseUrl})`);

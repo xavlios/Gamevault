@@ -1,7 +1,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { openDb } from '../src/db.js';
+import { openDb, seedMembers } from '../src/db.js';
+import { encrypt, decrypt } from '../src/secrets.js';
 import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { verifyAssertion, loginUrl } from '../src/steam.js';
@@ -9,17 +10,23 @@ import { verifyAssertion, loginUrl } from '../src/steam.js';
 const ME = '76561198000000001';
 const FRIEND = '76561198000000002';
 const BASE = 'http://localhost:3999';
+const NEWBIE = '76561198000000003';
+const STRANGER = '76561198000000004';
+const SECRET = 'ab'.repeat(32);
 
 const config = loadConfig({
-  STEAM_API_KEY: 'A'.repeat(32), BASE_URL: BASE, ALLOWED_STEAM_IDS: `${ME},${FRIEND}`, PORT: '3999'
+  STEAM_API_KEY: 'A'.repeat(32), BASE_URL: BASE, OWNER_STEAM_ID: ME, ALLOWED_STEAM_IDS: FRIEND, SECRET_KEY: SECRET, PORT: '3999'
 });
 const db = openDb(':memory:');
+seedMembers(db, config.ownerSteamId, config.seedMembers);
 const fakeSteam = {
   summary: async () => ({ name: 'x', avatar: null }),
   achievements: async () => [{ apiname: 'A1', name: 'First', achieved: 1, unlocktime: 1 }, { apiname: 'A2', name: 'Rare', achieved: 0 }],
   globalPercentages: async () => new Map([['A1', 80], ['A2', 2.5]])
 };
 let server;
+let nextLogin = null; // the SteamID the fake Steam login returns
+const usedKeys = [];
 let syncCalls = 0;
 
 const session = (steamId, token) => {
@@ -35,7 +42,12 @@ const req = (path, { cookie, method = 'GET', body, origin = BASE } = {}) => fetc
 
 let mine, friends;
 before(async () => {
-  const app = createApp({ config, db, steam: fakeSteam, syncFn: async () => { syncCalls++; } });
+  const app = createApp({
+    config, db, syncFn: async () => { syncCalls++; },
+    steamFor: (id) => { usedKeys.push(id); return fakeSteam; },
+    checkKey: async (key) => key === 'B'.repeat(32),
+    verifyLogin: async () => nextLogin
+  });
   await new Promise((r) => { server = app.listen(3999, '127.0.0.1', r); });
   mine = session(ME, 'tok-me');
   friends = session(FRIEND, 'tok-friend');
@@ -45,8 +57,9 @@ before(async () => {
 after(() => server.close());
 
 test('config rejects bad or missing env vars', () => {
-  assert.throws(() => loadConfig({}), /STEAM_API_KEY[\s\S]*BASE_URL[\s\S]*ALLOWED_STEAM_IDS/);
-  assert.throws(() => loadConfig({ STEAM_API_KEY: 'A'.repeat(32), BASE_URL: BASE, ALLOWED_STEAM_IDS: '123' }), /SteamID64/);
+  assert.throws(() => loadConfig({}), /STEAM_API_KEY[\s\S]*BASE_URL[\s\S]*OWNER_STEAM_ID[\s\S]*SECRET_KEY/);
+  assert.throws(() => loadConfig({ STEAM_API_KEY: 'A'.repeat(32), BASE_URL: BASE, OWNER_STEAM_ID: ME, SECRET_KEY: SECRET, ALLOWED_STEAM_IDS: '123' }), /SteamID64/);
+  assert.throws(() => loadConfig({ STEAM_API_KEY: 'A'.repeat(32), BASE_URL: BASE, OWNER_STEAM_ID: ME, SECRET_KEY: 'short' }), /SECRET_KEY/);
 });
 
 test('API requires a session', async () => {
@@ -143,4 +156,100 @@ test('login URL points back at our own return address', () => {
   const url = new URL(loginUrl(BASE, 's1'));
   assert.equal(url.searchParams.get('openid.return_to'), `${BASE}/auth/steam/return?state=s1`);
   assert.equal(url.searchParams.get('openid.realm'), BASE);
+});
+
+// ---- Invites, members and per-user keys ----
+// Runs the real login route with a fake Steam answer, carrying any invite cookie.
+async function login(steamId, extraCookie = '') {
+  const start = await req('/auth/steam');
+  const state = /gv_state=([^;]+)/.exec(start.headers.get('set-cookie'))[1];
+  nextLogin = steamId;
+  const res = await req(`/auth/steam/return?state=${state}`, { cookie: `gv_state=${state}${extraCookie ? '; ' + extraCookie : ''}` });
+  const session = /gv_session=([^;]+)/.exec(res.headers.getSetCookie().join(';'))?.[1];
+  return { location: res.headers.get('location'), cookie: session ? `gv_session=${session}` : null };
+}
+async function inviteCookieFor(url) {
+  const res = await req(new URL(url).pathname);
+  return { location: res.headers.get('location'), cookie: /gv_invite=([^;]+)/.exec(res.headers.get('set-cookie') || '')?.[0] };
+}
+
+test('admin routes are owner-only', async () => {
+  assert.equal((await req('/api/admin/members', { cookie: friends })).status, 403);
+  assert.equal((await req('/api/admin/invites', { cookie: friends, method: 'POST', body: {} })).status, 403);
+  assert.equal((await req('/api/admin/members', { cookie: mine })).status, 200);
+});
+
+test('a stranger without an invite is refused', async () => {
+  assert.equal((await login(STRANGER)).location, '/?error=not-allowed');
+});
+
+test('an invite link works exactly once', async () => {
+  const inv = await (await req('/api/admin/invites', { cookie: mine, method: 'POST', body: { note: 'for newbie' } })).json();
+  assert.match(inv.url, /^http:\/\/localhost:3999\/invite\/[A-Za-z0-9_-]{43}$/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM invites WHERE token_hash LIKE ?').get(`%${inv.url.split('/').pop()}%`).n, 0, 'token stored only as a hash');
+
+  const landing = await inviteCookieFor(inv.url);
+  assert.equal(landing.location, '/auth/steam');
+  const first = await login(NEWBIE, landing.cookie);
+  assert.equal(first.location, '/');
+  assert.equal((await req('/api/me', { cookie: first.cookie })).status, 200);
+
+  // Same link again, by someone else: refused at the link and at sign-in.
+  assert.equal((await inviteCookieFor(inv.url)).location, '/?error=invite');
+  assert.equal((await login(STRANGER, landing.cookie)).location, '/?error=not-allowed');
+});
+
+test('expired and revoked invites do not work', async () => {
+  const inv = await (await req('/api/admin/invites', { cookie: mine, method: 'POST', body: {} })).json();
+  db.prepare('UPDATE invites SET expires_at = 1 WHERE id = ?').run(inv.id);
+  assert.equal((await inviteCookieFor(inv.url)).location, '/?error=invite');
+
+  const inv2 = await (await req('/api/admin/invites', { cookie: mine, method: 'POST', body: {} })).json();
+  const landing = await inviteCookieFor(inv2.url);
+  assert.equal((await req(`/api/admin/invites/${inv2.id}`, { cookie: mine, method: 'DELETE' })).status, 200);
+  assert.equal((await login(STRANGER, landing.cookie)).location, '/?error=not-allowed');
+});
+
+test('removing a member signs them out at once; purge deletes their data; owner cannot be removed', async () => {
+  const s = session(NEWBIE, 'tok-newbie');
+  db.prepare("INSERT INTO watchlist (steam_id, title, created_at) VALUES (?, 'Keep me', 1)").run(NEWBIE);
+  assert.equal((await req(`/api/admin/members/${NEWBIE}`, { cookie: mine, method: 'DELETE' })).status, 200);
+  assert.equal((await req('/api/me', { cookie: s })).status, 401);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM watchlist WHERE steam_id = ?').get(NEWBIE).n, 1, 'data kept without purge');
+
+  assert.equal((await req('/api/admin/members', { cookie: mine, method: 'POST', body: { steamId: NEWBIE } })).status, 201);
+  assert.equal((await req(`/api/admin/members/${NEWBIE}?purge=1`, { cookie: mine, method: 'DELETE' })).status, 200);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM watchlist WHERE steam_id = ?').get(NEWBIE).n, 0);
+
+  assert.equal((await req(`/api/admin/members/${ME}`, { cookie: mine, method: 'DELETE' })).status, 400);
+  assert.equal((await req('/api/admin/members', { cookie: mine, method: 'POST', body: { steamId: '12345' } })).status, 400);
+});
+
+test('a user can save their own Steam key: checked, encrypted, never returned', async () => {
+  assert.equal((await req('/api/me/api-key', { cookie: friends, method: 'PUT', body: { key: 'nope' } })).status, 400);
+  assert.equal((await req('/api/me/api-key', { cookie: friends, method: 'PUT', body: { key: 'C'.repeat(32) } })).status, 400, 'Steam rejected it');
+  assert.equal((await req('/api/me/api-key', { cookie: friends, method: 'PUT', body: { key: 'B'.repeat(32) } })).status, 200);
+
+  const stored = db.prepare('SELECT api_key_enc FROM users WHERE steam_id = ?').get(FRIEND).api_key_enc;
+  assert.ok(!stored.includes('B'.repeat(32)), 'not stored in plain text');
+  assert.equal(decrypt(config.secretKey, stored, FRIEND), 'B'.repeat(32));
+
+  const me2 = await (await req('/api/me', { cookie: friends })).json();
+  assert.equal(me2.hasOwnKey, true);
+  assert.ok(!JSON.stringify(me2).includes('B'.repeat(32)));
+
+  usedKeys.length = 0;
+  await req('/api/games/10', { cookie: friends });
+  assert.ok(usedKeys.includes(FRIEND), 'Steam calls for this user go through their own client');
+
+  assert.equal((await req('/api/me/api-key', { cookie: friends, method: 'DELETE' })).status, 200);
+  assert.equal((await (await req('/api/me', { cookie: friends })).json()).hasOwnKey, false);
+});
+
+test('an encrypted key cannot be read for another account or after tampering', () => {
+  const enc = encrypt(config.secretKey, 'secret-key', FRIEND);
+  assert.equal(decrypt(config.secretKey, enc, FRIEND), 'secret-key');
+  assert.equal(decrypt(config.secretKey, enc, ME), null);
+  assert.equal(decrypt(config.secretKey, enc.slice(0, -2) + 'AA', FRIEND), null);
+  assert.equal(decrypt(Buffer.alloc(32), enc, FRIEND), null);
 });

@@ -38,6 +38,21 @@ export function openDb(path) {
       notes            TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (steam_id, appid)
     );
+    CREATE TABLE IF NOT EXISTS members (
+      steam_id     TEXT PRIMARY KEY,
+      added_at     INTEGER NOT NULL,
+      added_by     TEXT
+    );
+    CREATE TABLE IF NOT EXISTS invites (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      token_hash   TEXT NOT NULL UNIQUE,
+      note         TEXT NOT NULL DEFAULT '',
+      created_by   TEXT NOT NULL,
+      created_at   INTEGER NOT NULL,
+      expires_at   INTEGER NOT NULL,
+      used_by      TEXT,
+      used_at      INTEGER
+    );
     CREATE TABLE IF NOT EXISTS watchlist (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,
       steam_id     TEXT NOT NULL REFERENCES users(steam_id) ON DELETE CASCADE,
@@ -49,5 +64,15 @@ export function openDb(path) {
       created_at   INTEGER NOT NULL
     );
   `);
+  // Added in 0.2: a user's own Steam API key, encrypted (see secrets.js).
+  if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'api_key_enc')) {
+    db.exec('ALTER TABLE users ADD COLUMN api_key_enc TEXT');
+  }
   return db;
+}
+
+// The owner and any ALLOWED_STEAM_IDS are always members.
+export function seedMembers(db, ownerSteamId, extra = []) {
+  const add = db.prepare('INSERT OR IGNORE INTO members (steam_id, added_at, added_by) VALUES (?, ?, ?)');
+  for (const id of [ownerSteamId, ...extra]) add.run(id, Date.now(), 'config');
 }

@@ -1,5 +1,5 @@
 // Pulls a user's Steam library into SQLite. Status and notes are never overwritten.
-export function createSync(db, steam) {
+export function createSync(db, steamFor) {
   const upsert = db.prepare(`
     INSERT INTO games (steam_id, appid, name, playtime_forever, playtime_2weeks, last_played)
     VALUES (@steam_id, @appid, @name, @playtime_forever, @playtime_2weeks, @last_played)
@@ -9,6 +9,7 @@ export function createSync(db, steam) {
   const setAch = db.prepare('UPDATE games SET ach_total = ?, ach_done = ? WHERE steam_id = ? AND appid = ?');
 
   return async function syncUser(steamId) {
+    const steam = steamFor(steamId);
     const profile = await steam.summary(steamId);
     if (profile) db.prepare('UPDATE users SET name = ?, avatar = ? WHERE steam_id = ?').run(profile.name, profile.avatar, steamId);
 

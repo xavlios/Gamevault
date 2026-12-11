@@ -49,6 +49,7 @@ function show(...nodes) {
 function loginScreen() {
   const err = new URLSearchParams(location.search).get('error');
   const msg = err === 'not-allowed' ? 'That Steam account is not on this server’s allow list. Ask the owner to add you.'
+    : err === 'invite' ? 'That invite link is invalid, already used, or expired. Ask for a new one.'
     : err === 'login' ? 'Steam sign-in did not complete. Try again.' : null;
   show(h('div', { class: 'login' },
     h('div', { class: 'brand' }, 'Game', h('span', {}, 'vault')),
@@ -236,6 +237,101 @@ function watchCard(w) {
         } }, 'Remove'))));
 }
 
+async function settingsScreen() {
+  const msg = h('p', { class: 'sub', role: 'status' });
+  const input = h('input', { class: 'input', id: 'apikey', type: 'password', autocomplete: 'off', spellcheck: 'false', maxlength: 64, placeholder: '32 letters and numbers' });
+  const save = h('button', { class: 'btn', type: 'submit' }, me.hasOwnKey ? 'Replace key' : 'Save key');
+  const form = h('form', { class: 'panel', style: 'display:flex;flex-direction:column;gap:14px;max-width:640px', onSubmit: async (e) => {
+    e.preventDefault();
+    save.disabled = true;
+    msg.textContent = 'Checking the key with Steam\u2026';
+    try {
+      await api('/me/api-key', { method: 'PUT', body: { key: input.value } });
+      me.hasOwnKey = true;
+      input.value = '';
+      settingsScreen();
+    } catch (err) { msg.textContent = err.message; save.disabled = false; }
+  } },
+    h('h2', { style: 'font-size:18px' }, 'Your Steam API key'),
+    h('p', { class: 'sub', style: 'margin:0' },
+      me.hasOwnKey ? 'Your syncs use your own key. It is stored encrypted and never shown again.'
+        : me.isOwner ? 'Your syncs use the server key from .env. Friends can add their own here so their syncs use their key.'
+        : 'Your syncs currently use the server owner\u2019s key. Add your own so they use yours instead.'),
+    h('p', { class: 'sub', style: 'margin:0' }, 'Get one at ', h('a', { href: 'https://steamcommunity.com/dev/apikey', target: '_blank', rel: 'noopener noreferrer' }, 'steamcommunity.com/dev/apikey'), '. Only the server owner could ever read it, so only add it to a server you trust.'),
+    h('label', { class: 'field', for: 'apikey' }, me.hasOwnKey ? 'New key' : 'API key', input),
+    h('div', { class: 'row', style: 'justify-content:flex-start' }, save,
+      me.hasOwnKey && h('button', { class: 'btn ghost', type: 'button', onClick: async () => {
+        if (!confirm('Remove your key? Syncs will use the server owner\u2019s key again.')) return;
+        try { await api('/me/api-key', { method: 'DELETE' }); me.hasOwnKey = false; settingsScreen(); }
+        catch (err) { msg.textContent = err.message; }
+      } }, 'Remove my key')),
+    msg);
+  show(h('div', {}, h('h1', {}, 'Settings')), form);
+}
+
+async function adminScreen() {
+  const [members, invites] = await Promise.all([api('/admin/members'), api('/admin/invites')]);
+  const msg = h('p', { class: 'sub', role: 'status' });
+  const date = (ms) => (ms ? new Date(ms).toLocaleDateString() : '\u2014');
+  const act = (fn) => async () => { try { await fn(); adminScreen(); } catch (err) { msg.textContent = err.message; } };
+
+  const newLink = h('div');
+  const note = h('input', { class: 'input', id: 'invite-note', maxlength: 100, placeholder: 'Who is it for? (optional)' });
+  const inviteForm = h('form', { class: 'row', style: 'justify-content:flex-start;align-items:flex-end', onSubmit: async (e) => {
+    e.preventDefault();
+    try {
+      const inv = await api('/admin/invites', { method: 'POST', body: { note: note.value } });
+      const link = h('input', { class: 'input', readonly: true, value: inv.url, 'aria-label': 'Invite link', style: 'flex:1 1 320px' });
+      newLink.replaceChildren(h('div', { class: 'notice', style: 'display:flex;flex-direction:column;gap:10px' },
+        h('strong', {}, 'Copy this link now. It won\u2019t be shown again.'),
+        h('div', { class: 'row' }, link, h('button', { class: 'btn', type: 'button', onClick: async (ev) => {
+          await navigator.clipboard.writeText(inv.url).catch(() => link.select());
+          ev.target.textContent = 'Copied';
+        } }, 'Copy')),
+        h('span', {}, `Works once, until ${date(inv.expiresAt)}.`)));
+      note.value = '';
+      fillInvites(await api('/admin/invites'));
+    } catch (err) { msg.textContent = err.message; }
+  } }, h('label', { class: 'field', for: 'invite-note', style: 'flex:1 1 240px' }, 'Note', note), h('button', { class: 'btn', type: 'submit' }, 'Create invite link'));
+
+  const inviteBody = h('tbody');
+  function fillInvites(list) {
+    const now = Date.now();
+    inviteBody.replaceChildren(...(list.length ? list.map((i) => h('tr', {},
+      h('td', {}, i.note || '\u2014'),
+      h('td', {}, date(i.created_at)),
+      h('td', {}, i.used_by ? `Used by ${i.used_by_name || i.used_by}` : i.expires_at < now ? 'Expired' : `Open until ${date(i.expires_at)}`),
+      h('td', {}, !i.used_by && h('button', { class: 'link', type: 'button', onClick: act(() => api(`/admin/invites/${i.id}`, { method: 'DELETE' })) }, i.expires_at < now ? 'Delete' : 'Revoke'))))
+      : [h('tr', {}, h('td', { colspan: 4, class: 'empty' }, 'No invites yet.'))]));
+  }
+  fillInvites(invites);
+
+  const addId = h('input', { class: 'input', id: 'add-id', inputmode: 'numeric', maxlength: 17, placeholder: '7656119…' });
+  const addForm = h('form', { class: 'row', style: 'justify-content:flex-start;align-items:flex-end', onSubmit: async (e) => {
+    e.preventDefault();
+    await act(() => api('/admin/members', { method: 'POST', body: { steamId: addId.value } }))();
+  } }, h('label', { class: 'field', for: 'add-id', style: 'flex:1 1 240px' }, 'Add by SteamID64', addId), h('button', { class: 'btn ghost', type: 'submit' }, 'Add member'));
+
+  show(
+    h('div', {}, h('h1', {}, 'Admin'), h('div', { class: 'sub' }, 'Only you see this page. Invite friends, or remove anyone if something goes wrong.')),
+    msg,
+    h('section', { class: 'panel', style: 'display:flex;flex-direction:column;gap:14px' }, h('h2', { style: 'font-size:18px' }, 'Invite a friend'), inviteForm, newLink,
+      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Note', 'Created', 'Status', ''].map((t) => h('th', { scope: 'col' }, t)))), inviteBody))),
+    h('section', { class: 'panel', style: 'display:flex;flex-direction:column;gap:14px' }, h('h2', { style: 'font-size:18px' }, `Members \u00b7 ${members.length}`), addForm,
+      h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, ['Name', 'SteamID64', 'Joined', 'API key', ''].map((t) => h('th', { scope: 'col' }, t)))),
+        h('tbody', {}, members.map((m) => h('tr', {},
+          h('td', {}, m.name || 'Not signed in yet', m.is_owner && ' (you)'),
+          h('td', {}, m.steam_id),
+          h('td', {}, date(m.added_at)),
+          h('td', {}, m.own_key ? 'Their own' : 'Server key'),
+          h('td', {}, !m.is_owner && h('div', { class: 'row', style: 'justify-content:flex-start' },
+            h('button', { class: 'link', type: 'button', onClick: () => confirm(`Remove ${m.name || m.steam_id}? They are signed out now and can't sign in again. Their notes are kept in case you add them back.`)
+              && act(() => api(`/admin/members/${m.steam_id}`, { method: 'DELETE' }))() }, 'Remove'),
+            h('button', { class: 'link', type: 'button', style: 'color:#F09A9A', onClick: () => confirm(`Remove ${m.name || m.steam_id} AND permanently delete their library, notes and watchlist? This cannot be undone.`)
+              && act(() => api(`/admin/members/${m.steam_id}?purge=1`, { method: 'DELETE' }))() }, 'Remove + delete data'))))))))));
+}
+
 // ---------- Sync ----------
 async function syncNow() {
   try { await api('/sync', { method: 'POST' }); me.syncing = true; route(); }
@@ -262,6 +358,8 @@ async function route() {
   nav.querySelector(`[data-route="${name === 'game' ? 'library' : name}"]`)?.setAttribute('aria-current', 'page');
   try {
     if (name === 'watchlist') await watchlistScreen();
+    else if (name === 'settings') await settingsScreen();
+    else if (name === 'admin' && me.isOwner) await adminScreen();
     else if (name === 'game' && /^\d+$/.test(arg || '')) await gameScreen(arg);
     else await libraryScreen();
   } catch (err) {
@@ -273,6 +371,7 @@ async function render() {
   nav.hidden = !me;
   if (me) {
     nav.querySelector('.me-name').textContent = me.name;
+    nav.querySelector('[data-route="admin"]').hidden = !me.isOwner;
     const img = nav.querySelector('.avatar');
     if (me.avatar) { img.src = me.avatar; img.hidden = false; }
   }
