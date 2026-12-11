@@ -1,0 +1,31 @@
+// Pulls a user's Steam library into SQLite. Status and notes are never overwritten.
+export function createSync(db, steam) {
+  const upsert = db.prepare(`
+    INSERT INTO games (steam_id, appid, name, playtime_forever, playtime_2weeks, last_played)
+    VALUES (@steam_id, @appid, @name, @playtime_forever, @playtime_2weeks, @last_played)
+    ON CONFLICT(steam_id, appid) DO UPDATE SET
+      name = excluded.name, playtime_forever = excluded.playtime_forever,
+      playtime_2weeks = excluded.playtime_2weeks, last_played = excluded.last_played`);
+  const setAch = db.prepare('UPDATE games SET ach_total = ?, ach_done = ? WHERE steam_id = ? AND appid = ?');
+
+  return async function syncUser(steamId) {
+    const profile = await steam.summary(steamId);
+    if (profile) db.prepare('UPDATE users SET name = ?, avatar = ? WHERE steam_id = ?').run(profile.name, profile.avatar, steamId);
+
+    const games = await steam.ownedGames(steamId);
+    if (!games.length) return { private: true };
+
+    db.transaction(() => {
+      for (const g of games) upsert.run({ steam_id: steamId, ...g });
+    })();
+
+    // shortcut: achievements only refresh for played games, one request at a time; fine for a few hundred games.
+    for (const g of games.filter((x) => x.playtime_forever > 0)) {
+      const list = await steam.achievements(steamId, g.appid);
+      setAch.run(list.length || null, list.length ? list.filter((a) => a.achieved === 1).length : null, steamId, g.appid);
+    }
+
+    db.prepare('UPDATE users SET last_sync = ? WHERE steam_id = ?').run(Date.now(), steamId);
+    return { games: games.length };
+  };
+}

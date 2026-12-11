@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gamevault</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Chakra+Petch:wght@500;700&display=swap">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <div class="shell">
+    <nav class="nav" aria-label="Main" hidden>
+      <div class="brand">Game<span>vault</span></div>
+      <a href="#/library" data-route="library">Library</a>
+      <a href="#/watchlist" data-route="watchlist">Watchlist</a>
+      <div class="me">
+        <img class="avatar" alt="" hidden>
+        <div><div class="me-name"></div><button class="link" id="logout" type="button">Sign out</button></div>
+      </div>
+    </nav>
+    <main id="view" tabindex="-1"></main>
+  </div>
+</body>
+</html>
