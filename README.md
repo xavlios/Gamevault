@@ -2,6 +2,20 @@
 
 A self-hosted home for your games: your Steam library with playtime, achievements, a status for each game and private notes, plus a watchlist for games that aren't on Steam or aren't out yet. Friends sign in with their own Steam accounts.
 
+![Gamevault library](docs/screenshots/library.png)
+
+## Screenshots
+
+These use made-up demo games and players.
+
+| Game page: achievements, notes, friends | Watchlist for games not on Steam |
+|---|---|
+| ![Game page](docs/screenshots/game-detail.png) | ![Watchlist](docs/screenshots/watchlist.png) |
+| **Admin: invite links and members** | **Settings: your own Steam API key** |
+| ![Admin page](docs/screenshots/admin.png) | ![Settings](docs/screenshots/settings.png) |
+| **Sign in through Steam** | **On a phone** |
+| ![Sign-in page](docs/screenshots/sign-in.png) | <img src="docs/screenshots/mobile-library.png" alt="Library on a phone" width="260"> |
+
 ## Features
 
 - **Sign in through Steam** (OpenID). Gamevault never sees anyone's Steam password.

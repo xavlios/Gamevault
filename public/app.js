@@ -41,7 +41,7 @@ const ago = (ms) => {
 const STATUSES = ['Backlog', 'Playing', 'Finished', 'Dropped'];
 
 function show(...nodes) {
-  view.replaceChildren(...nodes);
+  view.replaceChildren(...nodes.filter((n) => n != null && n !== false && n !== 0));
   view.focus({ preventScroll: true });
 }
 
