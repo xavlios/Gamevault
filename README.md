@@ -11,6 +11,8 @@ These use made-up demo games and players.
 | Game page: achievements, notes, friends | Watchlist for games not on Steam |
 |---|---|
 | ![Game page](docs/screenshots/game-detail.png) | ![Watchlist](docs/screenshots/watchlist.png) |
+| **Play order list: private and public notes** | **The read-only page viewers see** |
+| ![Play order list](docs/screenshots/play-list.png) | ![Shared play order list](docs/screenshots/play-list-shared.png) |
 | **Admin: invite links and members** | **Settings: your own Steam API key** |
 | ![Admin page](docs/screenshots/admin.png) | ![Settings](docs/screenshots/settings.png) |
 | **Sign in through Steam** | **On a phone** |
@@ -23,11 +25,12 @@ These use made-up demo games and players.
 - **Statuses and notes:** mark each game Backlog, Playing, Finished or Dropped, and keep private notes on it.
 - **Game page:** achievements sorted rarest first, and friends on the same server who also played it.
 - **Watchlist:** track games that aren't in your Steam library (unreleased, other platforms, jam games) with release date, platforms and notes.
+- **Play order lists:** plan the order you'll play games in, like a stream schedule. Pull games from your library or watchlist, drag them into order, and add a planned date, a **private note** only you see and a **public note** for viewers. Tick games off as you play them, and share a read-only link so viewers can see what's up next.
 - **Invite links:** the owner sends friends one-time links that expire after 7 days. No config edits or restarts.
 - **Admin page:** the owner can add or remove people at any time. Removing someone signs them out immediately.
 - **Bring your own API key:** each person can save their own Steam API key, so their syncs don't use the owner's.
 
-Planned: wishlist deals, How Long to Beat times, "what should I play next" suggestions, more statuses and tags, automatic refresh, and play-order lists for streamers. See [TODO.md](TODO.md) for the full list.
+Planned: wishlist deals, How Long to Beat times, "what should I play next" suggestions, more statuses and tags, and automatic refresh. See [TODO.md](TODO.md) for the full list.
 
 ## Self-hosting your own Gamevault
 
@@ -150,6 +153,8 @@ npm audit --omit=dev
 sudo systemctl restart gamevault
 ```
 
+**Upgrading to 0.3:** nothing to change. The new play list tables are created on start.
+
 **Upgrading from 0.1 to 0.2:** add `OWNER_STEAM_ID` and `SECRET_KEY` to your `.env` (see `.env.example`) before restarting, or Gamevault will refuse to start and tell you what's missing. Everyone already in `ALLOWED_STEAM_IDS` stays a member, and the database updates itself.
 
 ### Backups
@@ -190,6 +195,7 @@ Every item on this checklist was reviewed for Gamevault. Items marked **tested**
 | Secure session cookies | Random 256-bit tokens, stored only as SHA-256 hashes. Cookies are `HttpOnly` and `SameSite=Lax`, plus `Secure` with the `__Host-` prefix over HTTPS. They expire after 30 days, and every request re-checks membership, so removing someone ends their access immediately. **Tested** |
 | CSRF protection | Any request that changes data must come from `BASE_URL`'s origin, with SameSite cookies as a second layer. **Tested** |
 | XSS blocked | The front end inserts data only as text, never as HTML. A strict Content-Security-Policy blocks inline scripts. **Tested** (a `<script>` note is stored and shown as plain text) |
+| Shared list links | Off until you turn them on. The link is a 256-bit random token, and making a new one or turning sharing off kills the old one at once. The public page is read-only and returns only the list name, description, your display name, and each game's title, order, planned date, public note and played state: never private notes, SteamIDs or anything from your library. Links stop working if their owner is removed as a member. The endpoint is rate limited, failed lookups are logged, and responses are not cached. **Tested** |
 | Database locked down | The data folder is created owner-only (700, file 600). Every query is scoped to the signed-in user, so one person can't read or change another's data. **Tested** |
 | Parameterized queries | Every SQL statement uses bound parameters, with no string-built SQL |
 | Server-side validation | Every input is checked on the server for type, length and allowed values (statuses, IDs, note and title limits). **Tested** |
@@ -235,6 +241,7 @@ src/
   app.js      routes, sessions, security middleware
   steam.js    Steam OpenID login and Web API calls
   secrets.js  encryption for members' saved API keys
+  lists.js    play order lists and their public share links
   sync.js     pulls a library into SQLite
   db.js       SQLite schema
 public/       the web front end (plain HTML, CSS and JS)

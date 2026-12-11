@@ -53,6 +53,27 @@ export function openDb(path) {
       used_by      TEXT,
       used_at      INTEGER
     );
+    CREATE TABLE IF NOT EXISTS lists (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      steam_id     TEXT NOT NULL REFERENCES users(steam_id) ON DELETE CASCADE,
+      name         TEXT NOT NULL,
+      description  TEXT NOT NULL DEFAULT '',
+      share_token  TEXT UNIQUE,
+      created_at   INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS list_items (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      list_id      INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+      position     INTEGER NOT NULL,
+      title        TEXT NOT NULL,
+      appid        INTEGER,
+      watch_id     INTEGER,
+      private_note TEXT NOT NULL DEFAULT '',
+      public_note  TEXT NOT NULL DEFAULT '',
+      planned_date TEXT NOT NULL DEFAULT '',
+      done         INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS list_items_by_list ON list_items(list_id, position);
     CREATE TABLE IF NOT EXISTS watchlist (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,
       steam_id     TEXT NOT NULL REFERENCES users(steam_id) ON DELETE CASCADE,

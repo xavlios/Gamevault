@@ -332,6 +332,162 @@ async function adminScreen() {
               && act(() => api(`/admin/members/${m.steam_id}?purge=1`, { method: 'DELETE' }))() }, 'Remove + delete data'))))))))));
 }
 
+// ---------- Play order lists ----------
+const progress = (done, total) => h('div', { class: 'bar', role: 'progressbar', 'aria-valuenow': done, 'aria-valuemin': 0, 'aria-valuemax': total, 'aria-label': 'Games played' },
+  h('div', { style: `width:${total ? Math.round((done / total) * 100) : 0}%` }));
+
+async function listsScreen() {
+  const lists = await api('/lists');
+  const err = h('p', { class: 'notice', role: 'alert', hidden: true });
+  const form = h('form', { class: 'panel', style: 'display:flex;flex-direction:column;gap:14px', onSubmit: async (e) => {
+    e.preventDefault();
+    try {
+      const { id } = await api('/lists', { method: 'POST', body: Object.fromEntries(new FormData(form)) });
+      location.hash = `#/list/${id}`;
+    } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+  } },
+    h('h2', { style: 'font-size:18px' }, 'New list'),
+    h('div', { class: 'grid', style: '--min:240px;gap:12px' },
+      field('Name', h('input', { class: 'input', name: 'name', required: true, maxlength: 100, placeholder: 'e.g. December stream schedule' })),
+      field('Description', h('input', { class: 'input', name: 'description', maxlength: 500, placeholder: 'Optional, shown on the share page' }))),
+    err, h('div', {}, h('button', { class: 'btn', type: 'submit' }, 'Create list')));
+
+  show(
+    h('div', {}, h('h1', {}, 'Play lists'), h('div', { class: 'sub' }, 'Plan the order you\u2019ll play games in, like a stream schedule. Share a read-only link with viewers if you want.')),
+    form,
+    h('section', {},
+      h('h2', { style: 'font-size:20px;margin-bottom:14px' }, `Your lists \u00b7 ${lists.length}`),
+      lists.length ? h('div', { class: 'grid', style: '--min:280px' }, lists.map((l) => h('a', { class: 'card', href: `#/list/${l.id}` },
+        h('div', { class: 'body' },
+          h('div', { class: 'row' }, h('h3', { style: 'font-size:17px' }, l.name), l.shared && h('span', { class: 'status s-Finished' }, 'Shared')),
+          l.description && h('div', { class: 'sub' }, l.description),
+          h('div', { style: 'color:var(--soft)' }, `${l.done} of ${l.total} played`),
+          progress(l.done, l.total)))))
+        : h('p', { class: 'empty' }, 'No lists yet.')));
+}
+
+async function listScreen(id) {
+  const [list, games, watch] = await Promise.all([api(`/lists/${id}`), api('/games'), api('/watchlist')]);
+  const msg = h('p', { class: 'sub', role: 'status' });
+  const fail = (err) => { msg.textContent = err.message; };
+  const reload = () => listScreen(id).catch(fail);
+  const save = (itemId, body) => api(`/lists/${id}/items/${itemId}`, { method: 'PATCH', body }).catch(fail);
+  const saveOrder = (ids) => api(`/lists/${id}/order`, { method: 'PUT', body: { itemIds: ids } }).then(reload, fail);
+  const done = list.items.filter((i) => i.done).length;
+
+  // Name and description, saved when you leave the field.
+  const name = h('input', { class: 'input', id: 'list-name', maxlength: 100, value: list.name, style: 'font:700 24px var(--head)',
+    onChange: (e) => api(`/lists/${id}`, { method: 'PATCH', body: { name: e.target.value } }).catch(fail) });
+  const desc = h('input', { class: 'input', id: 'list-desc', maxlength: 500, value: list.description, placeholder: 'Description (shown on the share page)', 'aria-label': 'Description',
+    onChange: (e) => api(`/lists/${id}`, { method: 'PATCH', body: { description: e.target.value } }).catch(fail) });
+
+  // Share panel
+  const share = h('section', { class: 'panel', style: 'display:flex;flex-direction:column;gap:12px' },
+    h('h2', { style: 'font-size:18px' }, 'Share with viewers'),
+    list.shareUrl
+      ? [h('p', { class: 'sub', style: 'margin:0' }, 'Anyone with this link can see the games, order, planned dates, public notes and progress. Never your private notes.'),
+        h('div', { class: 'row' },
+          h('input', { class: 'input', readonly: true, value: list.shareUrl, 'aria-label': 'Share link', style: 'flex:1 1 320px' }),
+          h('button', { class: 'btn', type: 'button', onClick: (e) => navigator.clipboard.writeText(list.shareUrl).then(() => { e.target.textContent = 'Copied'; }) }, 'Copy'),
+          h('a', { class: 'btn ghost', href: list.shareUrl, target: '_blank', rel: 'noopener', style: 'display:inline-flex;align-items:center' }, 'Open')),
+        h('div', { class: 'row', style: 'justify-content:flex-start' },
+          h('button', { class: 'link', type: 'button', onClick: () => confirm('Make a new link? The old one stops working.') && api(`/lists/${id}/share`, { method: 'POST' }).then(reload, fail) }, 'Make a new link'),
+          h('button', { class: 'link', type: 'button', style: 'color:#F09A9A', onClick: () => api(`/lists/${id}/share`, { method: 'DELETE' }).then(reload, fail) }, 'Stop sharing'))]
+      : [h('p', { class: 'sub', style: 'margin:0' }, 'Sharing is off. Turn it on to get a read-only link for viewers.'),
+        h('div', {}, h('button', { class: 'btn ghost', type: 'button', onClick: () => api(`/lists/${id}/share`, { method: 'POST' }).then(reload, fail) }, 'Create share link'))]);
+
+  // Add a game: search your library and watchlist.
+  const pool = [...games.map((g) => ({ label: g.name, from: 'Library', body: { appid: g.appid } })),
+    ...watch.map((w) => ({ label: w.title, from: 'Watchlist', body: { watchId: w.id } }))];
+  const results = h('div', { style: 'display:flex;flex-direction:column;gap:6px' });
+  const search = h('input', { class: 'input', id: 'add-search', type: 'search', placeholder: 'Search your library and watchlist', autocomplete: 'off',
+    onInput: (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      results.replaceChildren(...(q ? pool.filter((p) => p.label.toLowerCase().includes(q)).slice(0, 8).map((p) => h('div', { class: 'ach' },
+        h('div', { style: 'flex:1;min-width:0' }, h('div', { style: 'font-weight:600' }, p.label), h('div', { class: 'sub', style: 'font-size:12px' }, p.from)),
+        h('button', { class: 'btn', type: 'button', style: 'min-height:36px', onClick: () => api(`/lists/${id}/items`, { method: 'POST', body: p.body }).then(reload, fail) }, 'Add'))) : []));
+    } });
+
+  // Entries
+  let dragId = null;
+  const ids = list.items.map((i) => i.id);
+  const move = (from, to) => { const next = [...ids]; next.splice(to, 0, next.splice(from, 1)[0]); saveOrder(next); };
+  const rows = list.items.map((it, idx) => {
+    const art = it.appid ? h('img', { src: cover(it.appid), alt: '', loading: 'lazy', style: 'width:120px;aspect-ratio:460/215;object-fit:cover;border-radius:6px;background:#222935' })
+      : h('div', { 'aria-hidden': 'true', style: 'width:120px;aspect-ratio:460/215;border-radius:6px;background:#222935;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px' }, 'Watchlist');
+    return h('li', { class: 'panel', style: `display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;padding:16px;${it.done ? 'opacity:.7' : ''}`,
+      onDragover: (e) => e.preventDefault(),
+      onDrop: (e) => { e.preventDefault(); if (dragId !== null && dragId !== it.id) move(ids.indexOf(dragId), idx); } },
+      h('div', { draggable: 'true', title: 'Drag to reorder', style: 'display:flex;flex-direction:column;align-items:center;gap:4px;width:44px;cursor:grab',
+        onDragstart: (e) => { dragId = it.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(it.id)); } },
+        h('span', { style: 'font:700 22px var(--head)' }, idx + 1),
+        h('button', { class: 'pill', type: 'button', 'aria-label': `Move ${it.title} up`, disabled: idx === 0, onClick: () => move(idx, idx - 1) }, '\u2191'),
+        h('button', { class: 'pill', type: 'button', 'aria-label': `Move ${it.title} down`, disabled: idx === ids.length - 1, onClick: () => move(idx, idx + 1) }, '\u2193')),
+      art,
+      h('div', { style: 'flex:1 1 320px;min-width:0;display:flex;flex-direction:column;gap:10px' },
+        h('div', { class: 'row' },
+          h('strong', { style: 'font-size:16px' }, it.title),
+          h('label', { style: 'display:flex;gap:8px;align-items:center;font-size:14px;color:var(--soft);min-height:44px' },
+            h('input', { type: 'checkbox', checked: it.done, style: 'width:20px;height:20px', onChange: (e) => save(it.id, { done: e.target.checked }).then(reload) }), 'Played')),
+        h('div', { class: 'grid', style: '--min:220px;gap:10px' },
+          noteField(`Public note (viewers see this)`, it.public_note, 500, (v) => save(it.id, { public_note: v })),
+          noteField('Private note (only you)', it.private_note, 5000, (v) => save(it.id, { private_note: v }))),
+        h('div', { class: 'row', style: 'justify-content:flex-start;align-items:flex-end' },
+          h('label', { class: 'field' }, 'Planned date', h('input', { class: 'input', type: 'date', value: it.planned_date, onChange: (e) => save(it.id, { planned_date: e.target.value }) })),
+          h('button', { class: 'link', type: 'button', style: 'margin-left:auto', onClick: () => confirm(`Remove ${it.title} from this list?`) && api(`/lists/${id}/items/${it.id}`, { method: 'DELETE' }).then(reload, fail) }, 'Remove'))));
+  });
+
+  show(
+    h('a', { href: '#/lists', style: 'font-size:14px' }, '\u2190 All lists'),
+    h('div', { style: 'display:flex;flex-direction:column;gap:10px' },
+      h('label', { class: 'sub', for: 'list-name' }, 'List name'), name, desc,
+      h('div', { style: 'color:var(--soft)' }, `${done} of ${list.items.length} played`), progress(done, list.items.length)),
+    msg,
+    h('div', { class: 'row', style: 'align-items:flex-start;gap:28px' },
+      h('section', { style: 'flex:999 1 520px;min-width:0;display:flex;flex-direction:column;gap:12px' },
+        h('h2', { style: 'font-size:20px' }, 'Play order'),
+        list.items.length ? h('ol', { style: 'list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px' }, rows)
+          : h('p', { class: 'empty' }, 'No games yet. Add some from your library or watchlist.'),
+        list.items.length > 1 && h('p', { class: 'sub' }, 'Drag entries to reorder, or use the arrow buttons.')),
+      h('aside', { style: 'flex:1 1 300px;display:flex;flex-direction:column;gap:20px' },
+        h('section', { class: 'panel', style: 'display:flex;flex-direction:column;gap:12px' },
+          h('h2', { style: 'font-size:18px' }, 'Add a game'), h('label', { class: 'sub', for: 'add-search' }, 'Search'), search, results),
+        share,
+        h('button', { class: 'link', type: 'button', style: 'color:#F09A9A;align-self:flex-start', onClick: () => confirm(`Delete the list "${list.name}"? This cannot be undone.`)
+          && api(`/lists/${id}`, { method: 'DELETE' }).then(() => { location.hash = '#/lists'; }, fail) }, 'Delete this list'))));
+}
+
+function noteField(label, value, max, onSave) {
+  const t = h('textarea', { class: 'input', rows: 2, maxlength: max, onChange: (e) => onSave(e.target.value) });
+  t.value = value;
+  return h('label', { class: 'field' }, label, t);
+}
+
+// Public, read-only view of a shared list. Works without signing in.
+async function shareScreen(token) {
+  nav.hidden = true;
+  const res = await fetch(`/api/share/${encodeURIComponent(token)}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return show(h('div', { class: 'login' }, h('h1', {}, 'List not available'), h('p', { class: 'sub' }, data.error || 'This link is not valid.')));
+  const done = data.items.filter((i) => i.done).length;
+  const next = data.items.findIndex((i) => !i.done);
+  show(h('div', { style: 'max-width:860px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:20px' },
+    h('div', { class: 'brand', style: 'padding:0' }, 'Game', h('span', {}, 'vault')),
+    h('div', {}, h('h1', { style: 'font-size:34px' }, data.name), h('div', { class: 'sub' }, `${data.owner}\u2019s play order`)),
+    data.description && h('p', { style: 'margin:0;color:var(--soft)' }, data.description),
+    h('div', { style: 'color:var(--soft)' }, `${done} of ${data.items.length} played`), progress(done, data.items.length),
+    h('ol', { style: 'list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px' }, data.items.map((it, idx) => h('li', { class: 'panel',
+      style: `display:flex;gap:16px;align-items:center;padding:14px;${it.done ? 'opacity:.6' : ''}${idx === next ? ';border-color:var(--accent)' : ''}` },
+      h('span', { style: 'font:700 22px var(--head);width:32px;text-align:center' }, idx + 1),
+      it.appid ? h('img', { src: cover(it.appid), alt: '', loading: 'lazy', style: 'width:140px;aspect-ratio:460/215;object-fit:cover;border-radius:6px;background:#222935;flex:none' })
+        : h('div', { 'aria-hidden': 'true', style: 'width:140px;aspect-ratio:460/215;border-radius:6px;background:#222935;flex:none' }),
+      h('div', { style: 'flex:1;min-width:0;display:flex;flex-direction:column;gap:4px' },
+        h('div', { class: 'row' }, h('strong', { style: 'font-size:16px' }, it.title),
+          it.done ? h('span', { class: 'status s-Finished' }, 'Played') : idx === next ? h('span', { class: 'status s-Playing' }, 'Up next') : null),
+        it.planned_date && h('div', { class: 'sub' }, new Date(`${it.planned_date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })),
+        it.public_note && h('div', { style: 'color:var(--soft);font-size:14px' }, it.public_note)))))));
+}
+
 // ---------- Sync ----------
 async function syncNow() {
   try { await api('/sync', { method: 'POST' }); me.syncing = true; route(); }
@@ -352,13 +508,17 @@ async function pollSync() {
 
 // ---------- Routing ----------
 async function route() {
-  if (!me) return loginScreen();
   const [, name, arg] = (location.hash || '#/library').split('/');
+  if (name === 'share' && arg) return shareScreen(arg).catch(() => show(h('p', { class: 'notice' }, 'Could not load this list.')));
+  nav.hidden = !me;
+  if (!me) return loginScreen();
   nav.querySelectorAll('[data-route]').forEach((a) => a.toggleAttribute('aria-current', false));
-  nav.querySelector(`[data-route="${name === 'game' ? 'library' : name}"]`)?.setAttribute('aria-current', 'page');
+  nav.querySelector(`[data-route="${name === 'game' ? 'library' : name === 'list' ? 'lists' : name}"]`)?.setAttribute('aria-current', 'page');
   try {
     if (name === 'watchlist') await watchlistScreen();
     else if (name === 'settings') await settingsScreen();
+    else if (name === 'lists') await listsScreen();
+    else if (name === 'list' && /^\d+$/.test(arg || '')) await listScreen(arg);
     else if (name === 'admin' && me.isOwner) await adminScreen();
     else if (name === 'game' && /^\d+$/.test(arg || '')) await gameScreen(arg);
     else await libraryScreen();

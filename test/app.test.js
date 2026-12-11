@@ -253,3 +253,82 @@ test('an encrypted key cannot be read for another account or after tampering', (
   assert.equal(decrypt(config.secretKey, enc.slice(0, -2) + 'AA', FRIEND), null);
   assert.equal(decrypt(Buffer.alloc(32), enc, FRIEND), null);
 });
+
+// ---- Play order lists ----
+test('play order lists: create, add from library and watchlist, notes, order, ownership', async () => {
+  assert.equal((await req('/api/lists', { cookie: mine, method: 'POST', body: { name: '  ' } })).status, 400);
+  const { id } = await (await req('/api/lists', { cookie: mine, method: 'POST', body: { name: 'Stream schedule', description: 'December' } })).json();
+
+  const w = await (await req('/api/watchlist', { cookie: mine, method: 'POST', body: { title: 'Ember Rising' } })).json();
+  const a = await (await req(`/api/lists/${id}/items`, { cookie: mine, method: 'POST', body: { appid: 10 } })).json();
+  const b = await (await req(`/api/lists/${id}/items`, { cookie: mine, method: 'POST', body: { watchId: w.id } })).json();
+
+  // Can't add games you don't own, or someone else's watchlist entry.
+  assert.equal((await req(`/api/lists/${id}/items`, { cookie: mine, method: 'POST', body: { appid: 999 } })).status, 404);
+  const fw = await (await req('/api/watchlist', { cookie: friends, method: 'POST', body: { title: 'Friend only' } })).json();
+  assert.equal((await req(`/api/lists/${id}/items`, { cookie: mine, method: 'POST', body: { watchId: fw.id } })).status, 404);
+
+  // Notes, date and done, with validation.
+  assert.equal((await req(`/api/lists/${id}/items/${a.id}`, { cookie: mine, method: 'PATCH', body: { private_note: 'sponsor deal', public_note: 'No-hit run!', planned_date: '2026-12-20', done: true } })).status, 200);
+  assert.equal((await req(`/api/lists/${id}/items/${a.id}`, { cookie: mine, method: 'PATCH', body: { planned_date: 'tomorrow' } })).status, 400);
+  assert.equal((await req(`/api/lists/${id}/items/${a.id}`, { cookie: mine, method: 'PATCH', body: { planned_date: '2026-13-45' } })).status, 400);
+  assert.equal((await req(`/api/lists/${id}/items/${a.id}`, { cookie: mine, method: 'PATCH', body: { done: 'yes' } })).status, 400);
+  assert.equal((await req(`/api/lists/${id}/items/${a.id}`, { cookie: mine, method: 'PATCH', body: { public_note: 'x'.repeat(501) } })).status, 400);
+
+  // Reorder must include every entry exactly once.
+  assert.equal((await req(`/api/lists/${id}/order`, { cookie: mine, method: 'PUT', body: { itemIds: [b.id] } })).status, 400);
+  assert.equal((await req(`/api/lists/${id}/order`, { cookie: mine, method: 'PUT', body: { itemIds: [b.id, b.id] } })).status, 400);
+  assert.equal((await req(`/api/lists/${id}/order`, { cookie: mine, method: 'PUT', body: { itemIds: [b.id, a.id] } })).status, 200);
+  const list = await (await req(`/api/lists/${id}`, { cookie: mine })).json();
+  assert.deepEqual(list.items.map((i) => i.title), ['Ember Rising', 'Game Ten']);
+
+  // Another member can't see or touch it.
+  for (const [path, method, body] of [[`/api/lists/${id}`, 'GET'], [`/api/lists/${id}`, 'PATCH', { name: 'x' }], [`/api/lists/${id}`, 'DELETE'],
+    [`/api/lists/${id}/items/${a.id}`, 'PATCH', { public_note: 'x' }], [`/api/lists/${id}/order`, 'PUT', { itemIds: [a.id, b.id] }], [`/api/lists/${id}/share`, 'POST']]) {
+    assert.equal((await req(path, { cookie: friends, method, body })).status, 404, `${method} ${path}`);
+  }
+  assert.equal((await (await req('/api/lists', { cookie: friends })).json()).length, 0);
+});
+
+test('shared list link: public, read-only, never shows private notes or SteamIDs', async () => {
+  db.prepare("UPDATE users SET name = 'Parker' WHERE steam_id = ?").run(ME); // test users are otherwise named after their SteamID
+  const { id } = await (await req('/api/lists', { cookie: mine, method: 'POST', body: { name: 'Public one' } })).json();
+  const item = await (await req(`/api/lists/${id}/items`, { cookie: mine, method: 'POST', body: { appid: 10 } })).json();
+  await req(`/api/lists/${id}/items/${item.id}`, { cookie: mine, method: 'PATCH', body: { private_note: 'SECRET sponsor terms', public_note: 'Viewers pick the build' } });
+
+  const { shareUrl } = await (await req(`/api/lists/${id}/share`, { cookie: mine, method: 'POST' })).json();
+  const token = shareUrl.split('/share/')[1];
+  assert.match(token, /^[A-Za-z0-9_-]{43}$/);
+
+  const res = await req(`/api/share/${token}`); // no cookie
+  assert.equal(res.status, 200);
+  const body = await res.text();
+  assert.ok(body.includes('Viewers pick the build'));
+  assert.ok(!body.includes('SECRET'), 'private note never public');
+  assert.ok(!body.includes(ME) && !body.includes('steam_id'), 'no SteamIDs');
+  assert.equal(JSON.parse(body).owner, 'Parker');
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+
+  // Public endpoint is read-only.
+  assert.ok([401, 403, 404].includes((await req(`/api/share/${token}`, { method: 'POST', body: {} })).status), 'no writes through the share URL');
+
+  // A new link kills the old one; turning sharing off kills it too.
+  const { shareUrl: next } = await (await req(`/api/lists/${id}/share`, { cookie: mine, method: 'POST' })).json();
+  assert.equal((await req(`/api/share/${token}`)).status, 404);
+  const token2 = next.split('/share/')[1];
+  assert.equal((await req(`/api/share/${token2}`)).status, 200);
+  await req(`/api/lists/${id}/share`, { cookie: mine, method: 'DELETE' });
+  assert.equal((await req(`/api/share/${token2}`)).status, 404);
+  assert.equal((await req('/api/share/not-a-token')).status, 404);
+});
+
+test("a removed member's shared lists stop working", async () => {
+  const s = session(NEWBIE, 'tok-newbie2');
+  db.prepare('INSERT OR IGNORE INTO members (steam_id, added_at) VALUES (?, ?)').run(NEWBIE, Date.now());
+  const { id } = await (await req('/api/lists', { cookie: s, method: 'POST', body: { name: 'Mine' } })).json();
+  const { shareUrl } = await (await req(`/api/lists/${id}/share`, { cookie: s, method: 'POST' })).json();
+  const token = shareUrl.split('/share/')[1];
+  assert.equal((await req(`/api/share/${token}`)).status, 200);
+  await req(`/api/admin/members/${NEWBIE}`, { cookie: mine, method: 'DELETE' });
+  assert.equal((await req(`/api/share/${token}`)).status, 404);
+});

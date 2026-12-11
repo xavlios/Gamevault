@@ -30,11 +30,19 @@ What's planned, roughly in priority order. Tick items off as they ship.
 - [ ] Owner setting for the sync interval
 
 ## Play order lists (for streamers)
-- [ ] Create custom lists of games in a chosen play order (e.g. "Stream schedule", "Horror month")
-- [ ] Drag to reorder; games can come from the library or the watchlist
-- [ ] Per-game notes on the list (stream date, goal, "100% run")
-- [ ] Mark list entries done and show progress through the list
-- [ ] Optional public, read-only share link so viewers can see what's coming up next
+Shipped in 0.3:
+- [x] Create custom lists of games in a chosen play order (e.g. "Stream schedule", "Horror month")
+- [x] Drag to reorder (plus up/down buttons for keyboard and phones); games come from the library or the watchlist
+- [x] Per-game notes: a private note only you see, and a public note shown to viewers (e.g. "Goal: no-hit run")
+- [x] Planned date per game
+- [x] Mark entries played and show progress through the list
+- [x] Optional public, read-only share link, which you can turn off or replace at any time
+
+Later:
+- [ ] Copy a list (duplicate it as a starting point for a new one)
+- [ ] Stream overlay / embed: a compact widget of the share page for OBS browser sources or a website
+- [ ] Live updates on the share page, so viewers see changes without refreshing
+- [ ] Shared lists that other members can edit together (e.g. co-streamers)
 
 ## Already planned
 - [ ] Game database search for the watchlist (IGDB)

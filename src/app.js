@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { STATUSES } from './db.js';
 import { loginUrl, verifyAssertion } from './steam.js';
 import { encrypt } from './secrets.js';
+import { registerLists } from './lists.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
 const SESSION_DAYS = 30;
@@ -87,6 +88,7 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, verifyLogin 
   };
   app.use(rateLimit({ windowMs: 15 * 60_000, limit: 600, standardHeaders: 'draft-8', legacyHeaders: false, handler: limitHandler }));
   const authLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false, handler: limitHandler });
+  const shareLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 120, standardHeaders: 'draft-8', legacyHeaders: false, handler: limitHandler });
   const syncLimiter = rateLimit({
     windowMs: 10 * 60_000, limit: 3, standardHeaders: 'draft-8', legacyHeaders: false, handler: limitHandler,
     keyGenerator: (req) => req.user?.steam_id || ipKeyGenerator(req.ip, 56)
@@ -384,6 +386,7 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, verifyLogin 
   });
 
   api.use('/admin', admin);
+  registerLists({ app, api, db, config, text, httpError, log, shareLimiter });
   app.use('/api', api);
   app.use(express.static(PUBLIC_DIR, { index: 'index.html' }));
 
