@@ -27,7 +27,7 @@ These use made-up demo games and players.
 - **Admin page:** the owner can add or remove people at any time. Removing someone signs them out immediately.
 - **Bring your own API key:** each person can save their own Steam API key, so their syncs don't use the owner's.
 
-Planned: game database search for the watchlist (IGDB), How Long to Beat times, release-date alerts.
+Planned: wishlist deals, How Long to Beat times, "what should I play next" suggestions, more statuses and tags, automatic refresh, and play-order lists for streamers. See [TODO.md](TODO.md) for the full list.
 
 ## Self-hosting your own Gamevault
 
