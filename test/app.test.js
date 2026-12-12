@@ -332,3 +332,26 @@ test("a removed member's shared lists stop working", async () => {
   await req(`/api/admin/members/${NEWBIE}`, { cookie: mine, method: 'DELETE' });
   assert.equal((await req(`/api/share/${token}`)).status, 404);
 });
+
+test('sync skips a game whose achievements Steam fails on, keeping its old counts', async () => {
+  const { createSync } = await import('../src/sync.js');
+  const sdb = openDb(':memory:');
+  sdb.prepare("INSERT INTO users (steam_id, name) VALUES (?, 'x')").run(ME);
+  sdb.prepare("INSERT INTO games (steam_id, appid, name, ach_done, ach_total) VALUES (?, 2, 'Broken', 3, 9)").run(ME);
+  const steam = {
+    summary: async () => null,
+    ownedGames: async () => [1, 2, 3].map((appid) => ({ appid, name: `G${appid}`, playtime_forever: 10, playtime_2weeks: 0, last_played: null })),
+    achievements: async (id, appid) => {
+      if (appid === 2) throw Object.assign(new Error('Steam API returned 500'), { status: 500 });
+      return [{ achieved: 1 }, { achieved: 0 }];
+    }
+  };
+  assert.deepEqual(await createSync(sdb, () => steam)(ME), { games: 3 });
+  const rows = sdb.prepare('SELECT appid, ach_done, ach_total FROM games ORDER BY appid').all();
+  assert.deepEqual(rows.map((r) => ({ ...r })), [
+    { appid: 1, ach_done: 1, ach_total: 2 },
+    { appid: 2, ach_done: 3, ach_total: 9 },
+    { appid: 3, ach_done: 1, ach_total: 2 }
+  ]);
+  assert.ok(sdb.prepare('SELECT last_sync FROM users WHERE steam_id = ?').get(ME).last_sync, 'sync still finishes');
+});

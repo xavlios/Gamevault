@@ -22,7 +22,13 @@ export function createSync(db, steamFor) {
 
     // shortcut: achievements only refresh for played games, one request at a time; fine for a few hundred games.
     for (const g of games.filter((x) => x.playtime_forever > 0)) {
-      const list = await steam.achievements(steamId, g.appid);
+      let list;
+      try {
+        list = await steam.achievements(steamId, g.appid);
+      } catch {
+        // Steam answers 500 for some games (delisted, broken stats). Skip that one game and keep its old counts.
+        continue;
+      }
       setAch.run(list.length || null, list.length ? list.filter((a) => a.achieved === 1).length : null, steamId, g.appid);
     }
 

@@ -48,5 +48,8 @@ Later:
 - [ ] Game database search for the watchlist (IGDB)
 - [ ] Release-date alerts for watchlist games
 
+## Fixed
+- [x] 0.3.1: a Steam error on one game's achievements no longer fails the whole sync (that game is skipped and keeps its old counts)
+
 ## Security (applies to every item above)
 Each feature ships with the project's security checklist applied (see the Security section of the README): server-side validation, owner and member scoping, rate limits on third-party API calls, API keys kept on the server, and tests for each new route.

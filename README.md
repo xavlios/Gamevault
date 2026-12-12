@@ -153,6 +153,8 @@ npm audit --omit=dev
 sudo systemctl restart gamevault
 ```
 
+**Upgrading to 0.3.1:** nothing to change. Fixes syncs failing when Steam errors on one game's achievements.
+
 **Upgrading to 0.3:** nothing to change. The new play list tables are created on start.
 
 **Upgrading from 0.1 to 0.2:** add `OWNER_STEAM_ID` and `SECRET_KEY` to your `.env` (see `.env.example`) before restarting, or Gamevault will refuse to start and tell you what's missing. Everyone already in `ALLOWED_STEAM_IDS` stays a member, and the database updates itself.
@@ -219,6 +221,7 @@ Every item on this checklist was reviewed for Gamevault. Items marked **tested**
 
 - Achievement sync makes one Steam request per played game, so the first sync of a large library can take a minute or two.
 - Your Steam data is only as fresh as your last sync.
+- Steam's achievement API errors out for some games (delisted titles, broken stats). Sync skips those games and keeps their last known achievement counts, so one bad game never stops a whole sync. If Steam is down for an entire sync, achievement counts simply stay as they were.
 - Fonts load from Google Fonts, which means visitors' browsers contact Google. Self-host the fonts in `public/` if you'd rather not.
 
 ### Reporting a security problem
