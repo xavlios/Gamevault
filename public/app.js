@@ -196,6 +196,36 @@ function donut(title, slices, caption) {
     total > 0 && h('p', { class: 'donut-caption' }, caption));
 }
 
+// Game page: Steam's recent (last 30 days) and all-time review ratings, with the positive/negative split.
+const reviewColor = (label) => REVIEW_BUCKETS.find(([, , descs]) => descs.includes(label))?.[1] || '#6b7280';
+const fmt = (n) => n.toLocaleString();
+
+function reviewRow(title, hint, r) {
+  const head = h('div', { class: 'review-head' }, h('strong', {}, title), h('span', { class: 'sub' }, hint));
+  if (!r) return h('div', { class: 'review-row' }, head, h('div', { class: 'sub' }, 'Not available right now.'));
+  const total = r.positive + r.negative;
+  const pct = total ? Math.round((r.positive / total) * 100) : 0;
+  return h('div', { class: 'review-row' }, head,
+    h('div', { class: 'review-rating' },
+      h('span', { class: 'swatch', style: `background:${reviewColor(r.label)}`, 'aria-hidden': 'true' }),
+      h('span', { class: 'review-label' }, r.label),
+      total >= 10 && h('span', { class: 'sub' }, `${pct}% of ${fmt(total)} reviews are positive`)),
+    total > 0 && h('div', { class: 'split', role: 'img', 'aria-label': `${fmt(r.positive)} positive, ${fmt(r.negative)} negative` },
+      r.positive > 0 && h('div', { class: 'split-pos', style: `flex:${r.positive}` }), r.negative > 0 && h('div', { class: 'split-neg', style: `flex:${r.negative}` })),
+    total > 0 && h('div', { class: 'review-counts' },
+      h('span', {}, h('span', { class: 'swatch', 'aria-hidden': 'true', style: 'background:#338ced' }), `${fmt(r.positive)} positive`),
+      h('span', {}, h('span', { class: 'swatch', 'aria-hidden': 'true', style: 'background:#eb6263' }), `${fmt(r.negative)} negative`)));
+}
+
+function reviewsPanel(reviews) {
+  if (!reviews) return null;
+  return h('section', { class: 'panel', style: 'display:flex;flex-direction:column;gap:18px' },
+    h('h2', { style: 'font-size:18px' }, 'Steam reviews'),
+    h('div', { class: 'grid', style: '--min:300px;gap:24px' },
+      reviewRow('Recent reviews', 'Last 30 days', reviews.recent),
+      reviewRow('All reviews', 'All time', reviews.all)));
+}
+
 function statusDonut(games) {
   const slices = STATUSES.map((st) => ({ label: st, color: STATUS_COLORS[st], value: games.filter((g) => g.status === st).length }));
   const backlog = slices.find((s) => s.label === 'Backlog').value;
@@ -256,6 +286,7 @@ async function gameScreen(appid) {
       stat('Playtime', hours(g.playtime_forever)),
       stat('Last 2 weeks', hours(g.playtime_2weeks)),
       stat('Achievements', p != null ? `${p}%` : '—', g.ach_total ? `${g.ach_done} of ${g.ach_total}` : 'None for this game')),
+    reviewsPanel(g.reviews),
     h('div', { class: 'row', style: 'align-items:flex-start;gap:28px' },
       h('section', { class: 'panel', style: 'flex:999 1 480px;min-width:0' },
         h('h2', { style: 'font-size:18px;margin-bottom:14px' }, g.achievements.length ? 'Achievements, rarest first' : 'Achievements'),
@@ -610,7 +641,7 @@ async function route() {
   nav.hidden = !me;
   if (!me) return loginScreen();
   nav.querySelectorAll('[data-route]').forEach((a) => a.toggleAttribute('aria-current', false));
-  nav.querySelector(`[data-route="${name === 'list' ? 'lists' : ['game', 'library', 'dashboard', undefined].includes(name) ? 'dashboard' : name}"]`)?.setAttribute('aria-current', 'page');
+  nav.querySelector(`[data-route="${name === 'list' ? 'lists' : name === 'game' ? 'games' : ['library', 'dashboard', undefined].includes(name) ? 'dashboard' : name}"]`)?.setAttribute('aria-current', 'page');
   try {
     if (name === 'watchlist') await watchlistScreen();
     else if (name === 'settings') await settingsScreen();

@@ -90,6 +90,11 @@ export function openDb(path) {
       created_at   INTEGER NOT NULL
     );
   `);
+  // Added in 0.6: review counts behind the rating, and the last-30-days counts.
+  const reviewCols = new Set(db.prepare('PRAGMA table_info(app_reviews)').all().map((c) => c.name));
+  for (const col of ['total_positive', 'total_negative', 'recent_positive', 'recent_negative', 'recent_checked_at']) {
+    if (!reviewCols.has(col)) db.exec(`ALTER TABLE app_reviews ADD COLUMN ${col} INTEGER`);
+  }
   // Added in 0.2: a user's own Steam API key, encrypted (see secrets.js).
   if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'api_key_enc')) {
     db.exec('ALTER TABLE users ADD COLUMN api_key_enc TEXT');

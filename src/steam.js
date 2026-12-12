@@ -59,6 +59,16 @@ export function createSteamApi(apiKey, fetchFn = fetch) {
     return res.json();
   }
 
+  // IUserReviewsService replaced the deprecated store.steampowered.com/appreviews endpoint. It needs no API key,
+  // so none is sent: review lookups never use up anyone's key.
+  async function reviewsCall(input) {
+    const body = { languages: ['all'], num_per_page: 0, ...input };
+    const res = await fetchFn(`${API}/IUserReviewsService/GetAppReviews/v1/?input_json=${encodeURIComponent(JSON.stringify(body))}`,
+      { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw Object.assign(new Error(`Steam reviews returned ${res.status}`), { status: res.status });
+    return (await res.json()).response || {};
+  }
+
   return {
     async summary(steamId) {
       const data = await call('/ISteamUser/GetPlayerSummaries/v2/', { steamids: steamId });
@@ -91,14 +101,18 @@ export function createSteamApi(apiKey, fetchFn = fetch) {
       }
     },
 
-    // Steam's store review summary ("Very Positive", etc.). Public, needs no API key. Null when Steam has no rating.
-    async reviewSummary(appid) {
-      const res = await fetchFn(`https://store.steampowered.com/appreviews/${appid}?json=1&language=all&purchase_type=all&num_per_page=0`,
-        { signal: AbortSignal.timeout(15_000) });
-      if (!res.ok) throw Object.assign(new Error(`Steam store reviews returned ${res.status}`), { status: res.status });
-      const data = await res.json();
-      const q = data?.success === 1 ? data.query_summary : null;
-      return q && q.total_reviews > 0 && typeof q.review_score_desc === 'string' ? q.review_score_desc : null;
+    // All-time review rating and counts, as on the store page (Steam purchases, every language).
+    async allReviews(appid) {
+      const q = (await reviewsCall({ appid })).query_summary || {};
+      const positive = q.total_positive || 0, negative = q.total_negative || 0;
+      return { desc: positive + negative && typeof q.review_score_desc === 'string' ? q.review_score_desc : null, positive, negative };
+    },
+
+    // Positive and negative review counts from the last 30 days. Steam doesn't return a recent rating, so the caller labels it.
+    async recentReviews(appid, now = Date.now()) {
+      const range = { filter: 1, date_range_start: Math.floor((now - 30 * 86_400_000) / 1000), date_range_end: Math.floor(now / 1000) };
+      const [pos, neg] = await Promise.all([reviewsCall({ appid, review_type: 1, ...range }), reviewsCall({ appid, review_type: 2, ...range })]);
+      return { positive: pos.total_matching || 0, negative: neg.total_matching || 0 };
     },
 
     async globalPercentages(appid) {

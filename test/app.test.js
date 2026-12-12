@@ -22,8 +22,11 @@ seedMembers(db, config.ownerSteamId, config.seedMembers);
 const fakeSteam = {
   summary: async () => ({ name: 'x', avatar: null }),
   achievements: async () => [{ apiname: 'A1', name: 'First', achieved: 1, unlocktime: 1 }, { apiname: 'A2', name: 'Rare', achieved: 0 }],
-  globalPercentages: async () => new Map([['A1', 80], ['A2', 2.5]])
+  globalPercentages: async () => new Map([['A1', 80], ['A2', 2.5]]),
+  allReviews: async () => { reviewCalls.all++; return { desc: 'Very Positive', positive: 1800, negative: 200 }; },
+  recentReviews: async () => { reviewCalls.recent++; return { positive: 30, negative: 20 }; }
 };
+const reviewCalls = { all: 0, recent: 0 };
 let server;
 let nextLogin = null; // the SteamID the fake Steam login returns
 const usedKeys = [];
@@ -365,10 +368,10 @@ test('sync caches Steam review summaries per game, shared across members, and th
     summary: async () => null,
     ownedGames: async () => [1, 2, 3].map((appid) => ({ appid, name: `G${appid}`, playtime_forever: 0, playtime_2weeks: 0, last_played: null })),
     achievements: async () => [],
-    reviewSummary: async (appid) => {
+    allReviews: async (appid) => {
       calls.push(appid);
       if (appid === 2) throw new Error('store hiccup');
-      return appid === 1 ? 'Very Positive' : null;
+      return appid === 1 ? { desc: 'Very Positive', positive: 90, negative: 10 } : { desc: null, positive: 0, negative: 0 };
     }
   };
   const sync = createSync(sdb, () => steam, { reviewDelayMs: 0 });
@@ -386,4 +389,59 @@ test('games API includes the review summary', async () => {
   db.prepare("INSERT INTO app_reviews (appid, review_desc, checked_at) VALUES (10, 'Mostly Positive', ?) ON CONFLICT(appid) DO UPDATE SET review_desc = excluded.review_desc").run(Date.now());
   const games = await (await req('/api/games', { cookie: mine })).json();
   assert.equal(games.find((g) => g.appid === 10).review_desc, 'Mostly Positive');
+});
+
+test("rating labels follow Steam's thresholds", async () => {
+  const { ratingLabel } = await import('../src/reviews.js');
+  assert.equal(ratingLabel(0, 0), 'No user reviews');
+  assert.equal(ratingLabel(1, 0), '1 user review');
+  assert.equal(ratingLabel(9, 0), '9 user reviews');
+  assert.equal(ratingLabel(10, 0), 'Positive');
+  assert.equal(ratingLabel(45, 5), 'Very Positive');
+  assert.equal(ratingLabel(950, 50), 'Overwhelmingly Positive');
+  assert.equal(ratingLabel(940, 60), 'Very Positive');
+  assert.equal(ratingLabel(75, 25), 'Mostly Positive');
+  assert.equal(ratingLabel(50, 50), 'Mixed');
+  assert.equal(ratingLabel(30, 70), 'Mostly Negative');
+  assert.equal(ratingLabel(1, 19), 'Negative');
+  assert.equal(ratingLabel(10, 90), 'Very Negative');
+  assert.equal(ratingLabel(10, 990), 'Overwhelmingly Negative');
+});
+
+test("review lookups use Steam's current reviews API, send no API key, and count the last 30 days", async () => {
+  const { createSteamApi } = await import('../src/steam.js');
+  const urls = [];
+  const fetchFn = async (url) => {
+    urls.push(url);
+    const input = JSON.parse(new URL(url).searchParams.get('input_json'));
+    const body = input.review_type === 1 ? { total_matching: 40 } : input.review_type === 2 ? { total_matching: 10 }
+      : { query_summary: { review_score_desc: 'Very Positive', total_positive: 900, total_negative: 100 } };
+    return new Response(JSON.stringify({ response: body }));
+  };
+  const steam = createSteamApi('K'.repeat(32), fetchFn);
+  assert.deepEqual(await steam.allReviews(620), { desc: 'Very Positive', positive: 900, negative: 100 });
+  const now = Date.parse('2026-12-12T12:00:00Z');
+  assert.deepEqual(await steam.recentReviews(620, now), { positive: 40, negative: 10 });
+  for (const u of urls) {
+    assert.match(u, /^https:\/\/api\.steampowered\.com\/IUserReviewsService\/GetAppReviews\/v1\/\?input_json=/);
+    assert.ok(!u.includes('KKKK') && !/[?&]key=/.test(u), 'no API key sent');
+  }
+  const recent = JSON.parse(new URL(urls[1]).searchParams.get('input_json'));
+  assert.equal(recent.date_range_end - recent.date_range_start, 30 * 86400);
+  assert.equal(recent.date_range_end, now / 1000);
+});
+
+test('game page shows recent and all-time reviews, cached per game', async () => {
+  db.prepare('DELETE FROM app_reviews WHERE appid = 10').run();
+  reviewCalls.all = reviewCalls.recent = 0;
+  const g = await (await req('/api/games/10', { cookie: mine })).json();
+  assert.deepEqual(g.reviews.all, { positive: 1800, negative: 200, label: 'Very Positive' });
+  assert.deepEqual(g.reviews.recent, { positive: 30, negative: 20, label: 'Mixed' }, 'recent label computed from counts');
+  await req('/api/games/10', { cookie: friends }); // a friend opening the same game uses the cache
+  assert.deepEqual(reviewCalls, { all: 1, recent: 1 });
+
+  // Recent counts go stale after 6 hours; the all-time rating is kept for 14 days.
+  db.prepare('UPDATE app_reviews SET recent_checked_at = ? WHERE appid = 10').run(Date.now() - 7 * 3_600_000);
+  await req('/api/games/10', { cookie: mine });
+  assert.deepEqual(reviewCalls, { all: 1, recent: 2 });
 });

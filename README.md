@@ -27,7 +27,7 @@ These use made-up demo games and players.
 - **Dashboard:** stat tiles, a **Status breakdown** donut (how many games are Backlog, Playing, Finished or Dropped) and a **Review sentiment** donut (how your games are rated on Steam, from Overwhelmingly Positive to Negative, with the share that are positive), plus your recently played games.
 - **All games tab:** browse your whole library as a **grid of cover art** (title, achievement % and hours under each cover) or as a **list** table, filtered by status and searchable. Your choice of view is remembered in that browser.
 - **Statuses and notes:** mark each game Backlog, Playing, Finished or Dropped, and keep private notes on it.
-- **Game page:** achievements sorted rarest first, and friends on the same server who also played it.
+- **Game page:** Steam's **Recent reviews** (last 30 days) and **All reviews** ratings, each with the positive/negative split and counts; achievements sorted rarest first; and friends on the same server who also played it.
 - **Watchlist:** track games that aren't in your Steam library (unreleased, other platforms, jam games) with release date, platforms and notes.
 - **Play order lists:** plan the order you'll play games in, like a stream schedule. Pull games from your library or watchlist, drag them into order, and add a planned date, a **private note** only you see and a **public note** for viewers. Tick games off as you play them, and share a read-only link so viewers can see what's up next.
 - **Invite links:** the owner sends friends one-time links that expire after 7 days. No config edits or restarts.
@@ -157,6 +157,8 @@ npm audit --omit=dev
 sudo systemctl restart gamevault
 ```
 
+**Upgrading to 0.6:** nothing to change. Game pages show Steam's recent and all-time review ratings. Review lookups now use Steam's current reviews API (the old one is deprecated), and the database adds its new columns on start.
+
 **Upgrading to 0.5:** nothing to change. The Library page is now called Dashboard and has two donut charts. Review ratings fill in over your next syncs (up to 150 games per sync), and old `#/library` links still work.
 
 **Upgrading to 0.4:** nothing to change. All games moved from the bottom of the Library page to its own tab, with a Grid/List switch.
@@ -229,7 +231,8 @@ Every item on this checklist was reviewed for Gamevault. Items marked **tested**
 
 - Achievement sync makes one Steam request per played game, so the first sync of a large library can take a minute or two.
 - Your Steam data is only as fresh as your last sync.
-- Review ratings come from Steam's public store API. To stay under Steam's rate limit, each sync checks at most 150 games, one per second, so a large library takes a few syncs to fill in the Review sentiment chart. Ratings are cached per game for two weeks and shared between members who own the same game.
+- Review ratings come from Steam's public reviews API (`IUserReviewsService`), which needs no API key, so lookups never use up anyone's key. Steam doesn't publish a "Recent reviews" rating through its API, so Gamevault counts the last 30 days of positive and negative reviews itself and labels them with Steam's thresholds; it can occasionally differ slightly from the store page. On a game page, the all-time rating is cached for 14 days and the recent numbers for 6 hours, shared by all members.
+- For the Dashboard chart, to stay under Steam's rate limit, each sync checks at most 150 games, one per second, so a large library takes a few syncs to fill in the Review sentiment chart. Ratings are cached per game for two weeks and shared between members who own the same game.
 - Steam's achievement API errors out for some games (delisted titles, broken stats). Sync skips those games and keeps their last known achievement counts, so one bad game never stops a whole sync. If Steam is down for an entire sync, achievement counts simply stay as they were.
 - Fonts load from Google Fonts, which means visitors' browsers contact Google. Self-host the fonts in `public/` if you'd rather not.
 

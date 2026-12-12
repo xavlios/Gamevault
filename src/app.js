@@ -7,6 +7,7 @@ import { STATUSES } from './db.js';
 import { loginUrl, verifyAssertion } from './steam.js';
 import { encrypt } from './secrets.js';
 import { registerLists } from './lists.js';
+import { ratingLabel } from './reviews.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
 const SESSION_DAYS = 30;
@@ -247,9 +248,10 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, verifyLogin 
     const game = db.prepare('SELECT * FROM games WHERE steam_id = ? AND appid = ?').get(req.user.steam_id, appid);
     if (!game) throw httpError(404, 'Game not found in your library');
 
-    const [mine, global] = await Promise.all([
+    const [mine, global, reviews] = await Promise.all([
       steamFor(req.user.steam_id).achievements(req.user.steam_id, appid).catch(() => []),
-      steamFor(req.user.steam_id).globalPercentages(appid)
+      steamFor(req.user.steam_id).globalPercentages(appid),
+      gameReviews(appid, steamFor(req.user.steam_id))
     ]);
     const achievements = mine
       .map((a) => ({
@@ -263,8 +265,36 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, verifyLogin 
       FROM games g JOIN users u ON u.steam_id = g.steam_id
       WHERE g.appid = ? AND g.steam_id != ? AND g.playtime_forever > 0`).all(appid, req.user.steam_id);
 
-    res.json({ ...game, steam_id: undefined, achievements, friends });
+    res.json({ ...game, steam_id: undefined, achievements, friends, reviews });
   });
+
+  // All-time and last-30-days review ratings for the game page. Cached per game (shared by members):
+  // all-time for 14 days, recent for 6 hours. If Steam is unreachable, the last cached numbers are shown.
+  async function gameReviews(appid, steam) {
+    const now = Date.now();
+    let row = db.prepare('SELECT * FROM app_reviews WHERE appid = ?').get(appid) || {};
+    const fresh = {};
+    if (!(row.checked_at > now - 14 * 86_400_000) || row.total_positive == null) {
+      try { const r = await steam.allReviews(appid); Object.assign(fresh, { review_desc: r.desc, total_positive: r.positive, total_negative: r.negative, checked_at: now }); } catch {}
+    }
+    if (!(row.recent_checked_at > now - 6 * 3_600_000)) {
+      try { const r = await steam.recentReviews(appid, now); Object.assign(fresh, { recent_positive: r.positive, recent_negative: r.negative, recent_checked_at: now }); } catch {}
+    }
+    if (Object.keys(fresh).length) {
+      row = { ...row, ...fresh };
+      db.prepare(`INSERT INTO app_reviews (appid, review_desc, total_positive, total_negative, checked_at, recent_positive, recent_negative, recent_checked_at)
+        VALUES (@appid, @review_desc, @total_positive, @total_negative, @checked_at, @recent_positive, @recent_negative, @recent_checked_at)
+        ON CONFLICT(appid) DO UPDATE SET review_desc = excluded.review_desc, total_positive = excluded.total_positive,
+          total_negative = excluded.total_negative, checked_at = excluded.checked_at, recent_positive = excluded.recent_positive,
+          recent_negative = excluded.recent_negative, recent_checked_at = excluded.recent_checked_at`)
+        .run({ review_desc: null, total_positive: null, total_negative: null, recent_positive: null, recent_negative: null, recent_checked_at: null, ...row, appid, checked_at: row.checked_at ?? now });
+    }
+    const block = (pos, neg, label) => (pos == null ? null : { positive: pos, negative: neg, label: label || ratingLabel(pos, neg) });
+    return {
+      all: block(row.total_positive, row.total_negative, row.review_desc),
+      recent: block(row.recent_positive, row.recent_negative)
+    };
+  }
 
   api.patch('/games/:appid', (req, res) => {
     const appid = appidParam(req);
