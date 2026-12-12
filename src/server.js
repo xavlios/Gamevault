@@ -4,6 +4,7 @@ import { createSteamApi } from './steam.js';
 import { createSync } from './sync.js';
 import { createApp } from './app.js';
 import { decrypt } from './secrets.js';
+import { createReviewQueue } from './reviewQueue.js';
 
 let config;
 try {
@@ -36,7 +37,9 @@ async function checkKey(key, steamId) {
   }
 }
 
-const app = createApp({ config, db, steamFor, checkKey, syncFn: createSync(db, steamFor) });
+// Review lookups send no API key, so the server's client is fine for everyone.
+const reviewQueue = createReviewQueue(db, serverSteam, { log: (event, details) => console.warn(JSON.stringify({ at: new Date().toISOString(), event, ...details })) });
+const app = createApp({ config, db, steamFor, checkKey, reviewQueue, syncFn: createSync(db, steamFor) });
 
 app.listen(config.port, config.host, () => {
   console.log(`Gamevault listening on http://${config.host}:${config.port} (public URL ${config.baseUrl})`);

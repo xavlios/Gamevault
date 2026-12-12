@@ -116,3 +116,4 @@ td a { color: #F4F6F8; font-weight: 500; }
 .split-pos { background: #338ced; } .split-neg { background: #eb6263; }
 .review-counts { display: flex; flex-wrap: wrap; gap: 18px; font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; }
 .review-counts .swatch { display: inline-block; width: 10px; height: 10px; vertical-align: -1px; margin-right: 4px; }
+.review-loader { display: flex; flex-direction: column; gap: 8px; }

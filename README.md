@@ -23,7 +23,7 @@ These use made-up demo games and players.
 ## Features
 
 - **Sign in through Steam** (OpenID). Gamevault never sees anyone's Steam password.
-- **Library sync:** owned games, total and last-2-weeks playtime, achievement counts, and each game's Steam review rating.
+- **Library sync:** owned games, total and last-2-weeks playtime and achievement counts. After each sync, Steam review ratings for your whole library load in the background, with live progress on the Review sentiment chart. A **Load reviews** button on the chart picks up any that are still missing.
 - **Dashboard:** stat tiles, a **Status breakdown** donut (how many games are Backlog, Playing, Finished or Dropped) and a **Review sentiment** donut (how your games are rated on Steam, from Overwhelmingly Positive to Negative, with the share that are positive), plus your recently played games.
 - **All games tab:** browse your whole library as a **grid of cover art** (title, achievement % and hours under each cover) or as a **list** table, filtered by status and searchable. Your choice of view is remembered in that browser.
 - **Statuses and notes:** mark each game Backlog, Playing, Finished or Dropped, and keep private notes on it.
@@ -157,6 +157,8 @@ npm audit --omit=dev
 sudo systemctl restart gamevault
 ```
 
+**Upgrading to 0.7:** nothing to change. Press **Sync now** (or **Load reviews** on the Review sentiment chart) once, and every missing review rating loads in the background.
+
 **Upgrading to 0.6:** nothing to change. Game pages show Steam's recent and all-time review ratings. Review lookups now use Steam's current reviews API (the old one is deprecated), and the database adds its new columns on start.
 
 **Upgrading to 0.5:** nothing to change. The Library page is now called Dashboard and has two donut charts. Review ratings fill in over your next syncs (up to 150 games per sync), and old `#/library` links still work.
@@ -211,7 +213,7 @@ Every item on this checklist was reviewed for Gamevault. Items marked **tested**
 | Database locked down | The data folder is created owner-only (700, file 600). Every query is scoped to the signed-in user, so one person can't read or change another's data. **Tested** |
 | Parameterized queries | Every SQL statement uses bound parameters, with no string-built SQL |
 | Server-side validation | Every input is checked on the server for type, length and allowed values (statuses, IDs, note and title limits). **Tested** |
-| Rate limiting | A global limit, tighter limits on sign-in, and a per-user limit on Steam sync. **Tested** |
+| Rate limiting | A global limit, tighter limits on sign-in, per-user limits on Steam sync and on Load reviews, and a limit on public share links. Calls out to Steam go through one paced server-wide queue that backs off when Steam rate-limits it. **Tested** |
 | CORS restricted | No CORS headers are sent, so browsers won't let other sites call the API |
 | Security headers | Helmet sets CSP, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and more. `X-Powered-By` is removed. **Tested** |
 | HTTPS enforced | HSTS and Secure cookies switch on automatically when `BASE_URL` is `https`. Caddy handles certificates |
@@ -232,7 +234,7 @@ Every item on this checklist was reviewed for Gamevault. Items marked **tested**
 - Achievement sync makes one Steam request per played game, so the first sync of a large library can take a minute or two.
 - Your Steam data is only as fresh as your last sync.
 - Review ratings come from Steam's public reviews API (`IUserReviewsService`), which needs no API key, so lookups never use up anyone's key. Steam doesn't publish a "Recent reviews" rating through its API, so Gamevault counts the last 30 days of positive and negative reviews itself and labels them with Steam's thresholds; it can occasionally differ slightly from the store page. On a game page, the all-time rating is cached for 14 days and the recent numbers for 6 hours, shared by all members.
-- For the Dashboard chart, to stay under Steam's rate limit, each sync checks at most 150 games, one per second, so a large library takes a few syncs to fill in the Review sentiment chart. Ratings are cached per game for two weeks and shared between members who own the same game.
+- For the Dashboard chart, ratings load one game per second through a single server-wide queue, so a 600-game library takes about 10 minutes the first time; you can keep using Gamevault meanwhile. If Steam rate-limits the server, the queue waits a minute and retries. Ratings are cached per game for two weeks and shared between members, so a game is only looked up once however many of you own it.
 - Steam's achievement API errors out for some games (delisted titles, broken stats). Sync skips those games and keeps their last known achievement counts, so one bad game never stops a whole sync. If Steam is down for an entire sync, achievement counts simply stay as they were.
 - Fonts load from Google Fonts, which means visitors' browsers contact Google. Self-host the fonts in `public/` if you'd rather not.
 

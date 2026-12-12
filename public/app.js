@@ -95,7 +95,7 @@ async function libraryScreen() {
       h('div', { class: 'grid', style: '--min:260px' }, recent.map(gameCard))),
     games.length > 0 && h('a', { href: '#/games', class: 'btn ghost', style: 'display:inline-flex;align-items:center;align-self:flex-start' }, `See all ${games.length} games \u2192`));
 
-  if (me.syncing) pollSync();
+  if (me.syncing || me.reviews?.running) pollSync();
 }
 
 // All games: its own tab, with a Grid (cover art) or List (table) view. The choice is remembered per browser.
@@ -168,7 +168,7 @@ const REVIEW_BUCKETS = [
 const POSITIVE = new Set(['Overwhelmingly Positive', 'Very Positive', 'Mostly Positive']);
 
 // slices: [{ label, value, color }]. The legend doubles as the data table: every slice's count and share is written out.
-function donut(title, slices, caption) {
+function donut(title, slices, caption, footer = null) {
   const total = slices.reduce((a, s) => a + s.value, 0);
   const R = 60, W = 26, C = 2 * Math.PI * R, GAP = 2;
   let start = 0;
@@ -193,7 +193,8 @@ function donut(title, slices, caption) {
           svg('svg', { viewBox: '0 0 160 160', width: 170, height: 170, role: 'img', 'aria-label': `${title}: ${slices.map((s) => `${s.label} ${s.value}`).join(', ')}` }, arcs),
           legend)
       : h('p', { class: 'empty' }, 'No data yet. It fills in as your library syncs.'),
-    total > 0 && h('p', { class: 'donut-caption' }, caption));
+    total > 0 && h('p', { class: 'donut-caption' }, caption),
+    footer);
 }
 
 // Game page: Steam's recent (last 30 days) and all-time review ratings, with the positive/negative split.
@@ -239,7 +240,30 @@ function reviewDonut(games) {
   const positive = slices.filter((s) => POSITIVE.has(s.label)).reduce((a, s) => a + s.value, 0);
   return donut('Review sentiment', slices, counted
     ? h('span', {}, h('strong', {}, `${Math.round((positive / counted) * 100)}%`), ' positive', h('span', { class: 'sub' }, ` \u00b7 Steam reviews for ${counted} of ${games.length} games`))
-    : null);
+    : null, reviewLoader(games));
+}
+
+// Progress while ratings load in the background, or a button to load any still missing.
+function reviewLoader(games) {
+  const job = me.reviews || {};
+  if (job.running) {
+    const finished = job.done + job.failed;
+    return h('div', { class: 'review-loader', role: 'status' },
+      h('div', { class: 'sub' }, `Loading Steam reviews\u2026 ${finished} of ${job.total}`),
+      progress(finished, job.total, 'Review ratings loaded'));
+  }
+  const missing = games.filter((g) => !g.review_checked).length;
+  if (!missing) return null;
+  const btn = h('button', { class: 'btn ghost', type: 'button', onClick: async () => {
+    btn.disabled = true;
+    try {
+      me.reviews = await api('/reviews/load', { method: 'POST' });
+      route();
+      pollSync();
+    } catch (err) { btn.disabled = false; btn.textContent = err.message; }
+  } }, `Load reviews for ${missing} more ${missing === 1 ? 'game' : 'games'}`);
+  return h('div', { class: 'review-loader' },
+    btn, job.failed > 0 && h('div', { class: 'sub' }, `${job.failed} couldn\u2019t be loaded last time (Steam was busy). Try again in a few minutes.`));
 }
 
 function stat(label, value, hint) {
@@ -461,7 +485,7 @@ async function adminScreen() {
 }
 
 // ---------- Play order lists ----------
-const progress = (done, total) => h('div', { class: 'bar', role: 'progressbar', 'aria-valuenow': done, 'aria-valuemin': 0, 'aria-valuemax': total, 'aria-label': 'Games played' },
+const progress = (done, total, label = 'Games played') => h('div', { class: 'bar', role: 'progressbar', 'aria-valuenow': done, 'aria-valuemin': 0, 'aria-valuemax': total, 'aria-label': label },
   h('div', { style: `width:${total ? Math.round((done / total) * 100) : 0}%` }));
 
 async function listsScreen() {
@@ -626,9 +650,12 @@ let polling = false;
 async function pollSync() {
   if (polling) return;
   polling = true;
-  while (me?.syncing) {
+  while (me?.syncing || me?.reviews?.running) {
     await new Promise((r) => setTimeout(r, 4000));
+    const wasSyncing = me.syncing;
     me = await api('/me').catch(() => null);
+    // Keep the Dashboard charts filling in while review ratings load.
+    if (me && !wasSyncing && /^(#\/(dashboard|library))?$/.test(location.hash)) route();
   }
   polling = false;
   if (me && /^(#\/(dashboard|library|games))?$/.test(location.hash)) route();

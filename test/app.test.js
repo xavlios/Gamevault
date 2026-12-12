@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { openDb, seedMembers } from '../src/db.js';
 import { encrypt, decrypt } from '../src/secrets.js';
+import { createReviewQueue } from '../src/reviewQueue.js';
 import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { verifyAssertion, loginUrl } from '../src/steam.js';
@@ -27,6 +28,7 @@ const fakeSteam = {
   recentReviews: async () => { reviewCalls.recent++; return { positive: 30, negative: 20 }; }
 };
 const reviewCalls = { all: 0, recent: 0 };
+const appQueue = createReviewQueue(db, fakeSteam, { delayMs: 0 });
 let server;
 let nextLogin = null; // the SteamID the fake Steam login returns
 const usedKeys = [];
@@ -47,6 +49,7 @@ let mine, friends;
 before(async () => {
   const app = createApp({
     config, db, syncFn: async () => { syncCalls++; },
+    reviewQueue: appQueue,
     steamFor: (id) => { usedKeys.push(id); return fakeSteam; },
     checkKey: async (key) => key === 'B'.repeat(32),
     verifyLogin: async () => nextLogin
@@ -349,7 +352,7 @@ test('sync skips a game whose achievements Steam fails on, keeping its old count
       return [{ achieved: 1 }, { achieved: 0 }];
     }
   };
-  assert.deepEqual(await createSync(sdb, () => steam, { reviewDelayMs: 0 })(ME), { games: 3 });
+  assert.deepEqual(await createSync(sdb, () => steam)(ME), { games: 3 });
   const rows = sdb.prepare('SELECT appid, ach_done, ach_total FROM games ORDER BY appid').all();
   assert.deepEqual(rows.map((r) => ({ ...r })), [
     { appid: 1, ach_done: 1, ach_total: 2 },
@@ -357,32 +360,6 @@ test('sync skips a game whose achievements Steam fails on, keeping its old count
     { appid: 3, ach_done: 1, ach_total: 2 }
   ]);
   assert.ok(sdb.prepare('SELECT last_sync FROM users WHERE steam_id = ?').get(ME).last_sync, 'sync still finishes');
-});
-
-test('sync caches Steam review summaries per game, shared across members, and the games API returns them', async () => {
-  const { createSync } = await import('../src/sync.js');
-  const sdb = openDb(':memory:');
-  for (const id of [ME, FRIEND]) sdb.prepare("INSERT INTO users (steam_id, name) VALUES (?, 'x')").run(id);
-  const calls = [];
-  const steam = {
-    summary: async () => null,
-    ownedGames: async () => [1, 2, 3].map((appid) => ({ appid, name: `G${appid}`, playtime_forever: 0, playtime_2weeks: 0, last_played: null })),
-    achievements: async () => [],
-    allReviews: async (appid) => {
-      calls.push(appid);
-      if (appid === 2) throw new Error('store hiccup');
-      return appid === 1 ? { desc: 'Very Positive', positive: 90, negative: 10 } : { desc: null, positive: 0, negative: 0 };
-    }
-  };
-  const sync = createSync(sdb, () => steam, { reviewDelayMs: 0 });
-  await sync(ME);
-  assert.deepEqual(calls.sort(), [1, 2, 3]);
-  assert.deepEqual(sdb.prepare('SELECT appid, review_desc FROM app_reviews ORDER BY appid').all().map((r) => ({ ...r })),
-    [{ appid: 1, review_desc: 'Very Positive' }, { appid: 3, review_desc: null }], 'failed lookup left for next sync');
-
-  calls.length = 0;
-  await sync(FRIEND); // owns the same games: only the one that failed is fetched again
-  assert.deepEqual(calls, [2]);
 });
 
 test('games API includes the review summary', async () => {
@@ -444,4 +421,66 @@ test('game page shows recent and all-time reviews, cached per game', async () =>
   db.prepare('UPDATE app_reviews SET recent_checked_at = ? WHERE appid = 10').run(Date.now() - 7 * 3_600_000);
   await req('/api/games/10', { cookie: mine });
   assert.deepEqual(reviewCalls, { all: 1, recent: 2 });
+});
+
+// ---- Background review loading ----
+function queueDb() {
+  const qdb = openDb(':memory:');
+  for (const id of [ME, FRIEND]) qdb.prepare("INSERT INTO users (steam_id, name) VALUES (?, 'x')").run(id);
+  const add = qdb.prepare("INSERT INTO games (steam_id, appid, name) VALUES (?, ?, 'G')");
+  for (const appid of [1, 2, 3, 4]) add.run(ME, appid);
+  for (const appid of [3, 4, 5]) add.run(FRIEND, appid);
+  return qdb;
+}
+
+test('review queue loads every missing rating, shares work between members, and reports progress', async () => {
+  const qdb = queueDb();
+  qdb.prepare("INSERT INTO app_reviews (appid, review_desc, total_positive, total_negative, checked_at) VALUES (1, 'Mixed', 5, 5, ?)").run(Date.now());
+  const calls = [];
+  const steam = { allReviews: async (appid) => { calls.push(appid); return { desc: 'Very Positive', positive: 90, negative: 10 }; } };
+  const q = createReviewQueue(qdb, steam, { delayMs: 0 });
+
+  assert.equal(q.enqueue(ME), 3, 'game 1 is fresh, so 2, 3 and 4 are queued');
+  assert.equal(q.enqueue(FRIEND), 3);
+  assert.equal(q.status(ME).total, 3);
+  await q.idle();
+  assert.deepEqual(calls.sort(), [2, 3, 4, 5], 'games owned by both members fetched once');
+  assert.deepEqual(q.status(ME), { running: false, total: 3, done: 3, failed: 0 });
+  assert.deepEqual(q.status(FRIEND), { running: false, total: 3, done: 3, failed: 0 });
+  assert.equal(qdb.prepare('SELECT COUNT(*) AS n FROM app_reviews WHERE total_positive IS NOT NULL').get().n, 5);
+  assert.equal(q.enqueue(ME), 0, 'nothing left to load');
+});
+
+test('review queue waits and retries when Steam rate limits, and skips games that keep failing', async () => {
+  const qdb = queueDb();
+  const tries = {};
+  const steam = { allReviews: async (appid) => {
+    tries[appid] = (tries[appid] || 0) + 1;
+    if (appid === 1 && tries[1] === 1) throw Object.assign(new Error('429'), { status: 429 });
+    if (appid === 2) throw Object.assign(new Error('500'), { status: 500 });
+    return { desc: 'Positive', positive: 10, negative: 0 };
+  } };
+  const logged = [];
+  const q = createReviewQueue(qdb, steam, { delayMs: 0, backoffMs: 1, log: (e) => logged.push(e) });
+  q.enqueue(ME);
+  await q.idle();
+  assert.equal(tries[1], 2, 'retried after the rate limit');
+  assert.equal(tries[2], 1, 'a server error is not hammered');
+  assert.deepEqual(q.status(ME), { running: false, total: 4, done: 3, failed: 1 });
+  assert.ok(logged.includes('reviews_rate_limited'));
+  assert.equal(q.enqueue(ME), 1, 'the failed game can be retried later');
+});
+
+test('load-reviews endpoint queues missing ratings and shows progress on /api/me', async () => {
+  db.prepare('DELETE FROM app_reviews').run();
+  const res = await req('/api/reviews/load', { cookie: mine, method: 'POST' });
+  assert.equal(res.status, 202);
+  assert.ok((await res.json()).queued >= 1);
+  await appQueue.idle();
+  const me2 = await (await req('/api/me', { cookie: mine })).json();
+  assert.equal(me2.reviews.running, false);
+  assert.ok(me2.reviews.done >= 1);
+  const games = await (await req('/api/games', { cookie: mine })).json();
+  assert.ok(games.every((g) => g.review_checked === 1));
+  assert.equal((await req('/api/reviews/load', { method: 'POST' })).status, 401, 'members only');
 });

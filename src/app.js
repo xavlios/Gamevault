@@ -42,7 +42,7 @@ function httpError(status, message) {
 
 // steamFor(steamId) returns a Steam API client using that user's own key if they saved one, else the server's.
 // checkKey(key, steamId) resolves true if Steam accepts the key.
-export function createApp({ config, db, steamFor, syncFn, checkKey, verifyLogin = verifyAssertion }) {
+export function createApp({ config, db, steamFor, syncFn, checkKey, reviewQueue, verifyLogin = verifyAssertion }) {
   const app = express();
   app.set('trust proxy', config.trustProxy);
   app.disable('x-powered-by');
@@ -60,7 +60,10 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, verifyLogin 
     syncing.add(steamId);
     syncErrors.delete(steamId);
     syncFn(steamId)
-      .then((result) => { if (result?.private) syncErrors.set(steamId, 'Your Steam game details are private. Set them to public in Steam privacy settings, then sync again.'); })
+      .then((result) => {
+        if (result?.private) syncErrors.set(steamId, 'Your Steam game details are private. Set them to public in Steam privacy settings, then sync again.');
+        else reviewQueue.enqueue(steamId); // fill in Steam review ratings in the background
+      })
       .catch((err) => {
         log('sync_failed', { steamId, error: err.message });
         syncErrors.set(steamId, err.status === 401 || err.status === 403
@@ -89,6 +92,8 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, verifyLogin 
   };
   app.use(rateLimit({ windowMs: 15 * 60_000, limit: 600, standardHeaders: 'draft-8', legacyHeaders: false, handler: limitHandler }));
   const authLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false, handler: limitHandler });
+  const reviewsLimiter = rateLimit({ windowMs: 10 * 60_000, limit: 5, standardHeaders: 'draft-8', legacyHeaders: false, handler: limitHandler,
+    keyGenerator: (req) => req.user?.steam_id || ipKeyGenerator(req.ip, 56) });
   const shareLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 120, standardHeaders: 'draft-8', legacyHeaders: false, handler: limitHandler });
   const syncLimiter = rateLimit({
     windowMs: 10 * 60_000, limit: 3, standardHeaders: 'draft-8', legacyHeaders: false, handler: limitHandler,
@@ -207,8 +212,14 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, verifyLogin 
     res.json({
       steamId: u.steam_id, name: u.name, avatar: u.avatar, lastSync: u.last_sync,
       syncing: syncing.has(u.steam_id), syncError: syncErrors.get(u.steam_id) || null,
-      isOwner: u.steam_id === config.ownerSteamId, hasOwnKey: !!u.api_key_enc
+      isOwner: u.steam_id === config.ownerSteamId, hasOwnKey: !!u.api_key_enc,
+      reviews: reviewQueue.status(u.steam_id)
     });
+  });
+
+  // Load Steam review ratings for every game still missing one (or out of date). Runs in the background.
+  api.post('/reviews/load', reviewsLimiter, (req, res) => {
+    res.status(202).json({ queued: reviewQueue.enqueue(req.user.steam_id), ...reviewQueue.status(req.user.steam_id) });
   });
 
   // A user's own Steam API key. Checked with Steam before saving, stored encrypted, never sent back.
@@ -233,7 +244,7 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, verifyLogin 
 
   api.get('/games', (req, res) => {
     res.json(db.prepare(`SELECT g.appid, g.name, g.playtime_forever, g.playtime_2weeks, g.last_played, g.ach_total, g.ach_done, g.status, g.notes,
-        r.review_desc
+        r.review_desc, (r.total_positive IS NOT NULL) AS review_checked
       FROM games g LEFT JOIN app_reviews r ON r.appid = g.appid
       WHERE g.steam_id = ? ORDER BY COALESCE(g.last_played, 0) DESC, g.name`).all(req.user.steam_id));
   });

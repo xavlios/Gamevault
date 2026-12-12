@@ -5,6 +5,7 @@ What's planned, roughly in priority order. Tick items off as they ship.
 ## Dashboard
 - [x] 0.5: Library renamed to Dashboard, with Status breakdown and Review sentiment donut charts
 - [x] 0.6: Game page shows Steam's Recent (30 days) and All reviews ratings with positive/negative counts
+- [x] 0.7: Sync loads review ratings for the whole library in the background (no per-sync cap), with progress and a Load reviews button on the chart
 
 ## Wishlist deals
 - [ ] Import each member's Steam wishlist on sync
