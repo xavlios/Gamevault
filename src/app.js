@@ -231,8 +231,10 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, verifyLogin 
   });
 
   api.get('/games', (req, res) => {
-    res.json(db.prepare(`SELECT appid, name, playtime_forever, playtime_2weeks, last_played, ach_total, ach_done, status, notes
-      FROM games WHERE steam_id = ? ORDER BY COALESCE(last_played, 0) DESC, name`).all(req.user.steam_id));
+    res.json(db.prepare(`SELECT g.appid, g.name, g.playtime_forever, g.playtime_2weeks, g.last_played, g.ach_total, g.ach_done, g.status, g.notes,
+        r.review_desc
+      FROM games g LEFT JOIN app_reviews r ON r.appid = g.appid
+      WHERE g.steam_id = ? ORDER BY COALESCE(g.last_played, 0) DESC, g.name`).all(req.user.steam_id));
   });
 
   const appidParam = (req) => {

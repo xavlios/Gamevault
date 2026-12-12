@@ -2,6 +2,9 @@
 
 What's planned, roughly in priority order. Tick items off as they ship.
 
+## Dashboard
+- [x] 0.5: Library renamed to Dashboard, with Status breakdown and Review sentiment donut charts
+
 ## Wishlist deals
 - [ ] Import each member's Steam wishlist on sync
 - [ ] Current price and discount for wishlist and watchlist games (IsThereAnyDeal API)

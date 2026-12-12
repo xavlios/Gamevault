@@ -91,6 +91,16 @@ export function createSteamApi(apiKey, fetchFn = fetch) {
       }
     },
 
+    // Steam's store review summary ("Very Positive", etc.). Public, needs no API key. Null when Steam has no rating.
+    async reviewSummary(appid) {
+      const res = await fetchFn(`https://store.steampowered.com/appreviews/${appid}?json=1&language=all&purchase_type=all&num_per_page=0`,
+        { signal: AbortSignal.timeout(15_000) });
+      if (!res.ok) throw Object.assign(new Error(`Steam store reviews returned ${res.status}`), { status: res.status });
+      const data = await res.json();
+      const q = data?.success === 1 ? data.query_summary : null;
+      return q && q.total_reviews > 0 && typeof q.review_score_desc === 'string' ? q.review_score_desc : null;
+    },
+
     async globalPercentages(appid) {
       try {
         const data = await call('/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/', { gameid: appid });

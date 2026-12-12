@@ -53,6 +53,11 @@ export function openDb(path) {
       used_by      TEXT,
       used_at      INTEGER
     );
+    CREATE TABLE IF NOT EXISTS app_reviews (
+      appid        INTEGER PRIMARY KEY,
+      review_desc  TEXT,
+      checked_at   INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS lists (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,
       steam_id     TEXT NOT NULL REFERENCES users(steam_id) ON DELETE CASCADE,

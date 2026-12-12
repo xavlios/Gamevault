@@ -1,5 +1,7 @@
 // Pulls a user's Steam library into SQLite. Status and notes are never overwritten.
-export function createSync(db, steamFor) {
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export function createSync(db, steamFor, { reviewDelayMs = 1000 } = {}) {
   const upsert = db.prepare(`
     INSERT INTO games (steam_id, appid, name, playtime_forever, playtime_2weeks, last_played)
     VALUES (@steam_id, @appid, @name, @playtime_forever, @playtime_2weeks, @last_played)
@@ -30,6 +32,22 @@ export function createSync(db, steamFor) {
         continue;
       }
       setAch.run(list.length || null, list.length ? list.filter((a) => a.achieved === 1).length : null, steamId, g.appid);
+    }
+
+    // Review summaries are shared by every member, so each game is fetched once and refreshed every two weeks.
+    // shortcut: at most 150 games per sync, 1 s apart, to stay under Steam's store rate limit; big libraries fill in over a few syncs.
+    const stale = db.prepare(`SELECT g.appid FROM games g LEFT JOIN app_reviews r ON r.appid = g.appid
+      WHERE g.steam_id = ? AND (r.checked_at IS NULL OR r.checked_at < ?) ORDER BY g.playtime_forever DESC LIMIT 150`)
+      .all(steamId, Date.now() - 14 * 86_400_000);
+    const saveReview = db.prepare(`INSERT INTO app_reviews (appid, review_desc, checked_at) VALUES (?, ?, ?)
+      ON CONFLICT(appid) DO UPDATE SET review_desc = excluded.review_desc, checked_at = excluded.checked_at`);
+    for (const [i, { appid }] of stale.entries()) {
+      if (i) await sleep(reviewDelayMs);
+      try {
+        saveReview.run(appid, await steam.reviewSummary(appid), Date.now());
+      } catch {
+        // Store hiccup or rate limit: leave this game for the next sync.
+      }
     }
 
     db.prepare('UPDATE users SET last_sync = ? WHERE steam_id = ?').run(Date.now(), steamId);

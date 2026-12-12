@@ -2,7 +2,7 @@
 
 A self-hosted home for your games: your Steam library with playtime, achievements, a status for each game and private notes, plus a watchlist for games that aren't on Steam or aren't out yet. Friends sign in with their own Steam accounts.
 
-![Gamevault library](docs/screenshots/library.png)
+![Gamevault dashboard](docs/screenshots/dashboard.png)
 
 ## Screenshots
 
@@ -18,12 +18,13 @@ These use made-up demo games and players.
 | **Admin: invite links and members** | **Settings: your own Steam API key** |
 | ![Admin page](docs/screenshots/admin.png) | ![Settings](docs/screenshots/settings.png) |
 | **Sign in through Steam** | **On a phone** |
-| ![Sign-in page](docs/screenshots/sign-in.png) | <img src="docs/screenshots/mobile-library.png" alt="Library on a phone" width="260"> |
+| ![Sign-in page](docs/screenshots/sign-in.png) | <img src="docs/screenshots/mobile-dashboard.png" alt="Dashboard on a phone" width="260"> |
 
 ## Features
 
 - **Sign in through Steam** (OpenID). Gamevault never sees anyone's Steam password.
-- **Library sync:** owned games, total and last-2-weeks playtime, achievement counts.
+- **Library sync:** owned games, total and last-2-weeks playtime, achievement counts, and each game's Steam review rating.
+- **Dashboard:** stat tiles, a **Status breakdown** donut (how many games are Backlog, Playing, Finished or Dropped) and a **Review sentiment** donut (how your games are rated on Steam, from Overwhelmingly Positive to Negative, with the share that are positive), plus your recently played games.
 - **All games tab:** browse your whole library as a **grid of cover art** (title, achievement % and hours under each cover) or as a **list** table, filtered by status and searchable. Your choice of view is remembered in that browser.
 - **Statuses and notes:** mark each game Backlog, Playing, Finished or Dropped, and keep private notes on it.
 - **Game page:** achievements sorted rarest first, and friends on the same server who also played it.
@@ -156,6 +157,8 @@ npm audit --omit=dev
 sudo systemctl restart gamevault
 ```
 
+**Upgrading to 0.5:** nothing to change. The Library page is now called Dashboard and has two donut charts. Review ratings fill in over your next syncs (up to 150 games per sync), and old `#/library` links still work.
+
 **Upgrading to 0.4:** nothing to change. All games moved from the bottom of the Library page to its own tab, with a Grid/List switch.
 
 **Upgrading to 0.3.1:** nothing to change. Fixes syncs failing when Steam errors on one game's achievements.
@@ -226,6 +229,7 @@ Every item on this checklist was reviewed for Gamevault. Items marked **tested**
 
 - Achievement sync makes one Steam request per played game, so the first sync of a large library can take a minute or two.
 - Your Steam data is only as fresh as your last sync.
+- Review ratings come from Steam's public store API. To stay under Steam's rate limit, each sync checks at most 150 games, one per second, so a large library takes a few syncs to fill in the Review sentiment chart. Ratings are cached per game for two weeks and shared between members who own the same game.
 - Steam's achievement API errors out for some games (delisted titles, broken stats). Sync skips those games and keeps their last known achievement counts, so one bad game never stops a whole sync. If Steam is down for an entire sync, achievement counts simply stay as they were.
 - Fonts load from Google Fonts, which means visitors' browsers contact Google. Self-host the fonts in `public/` if you'd rather not.
 

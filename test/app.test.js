@@ -346,7 +346,7 @@ test('sync skips a game whose achievements Steam fails on, keeping its old count
       return [{ achieved: 1 }, { achieved: 0 }];
     }
   };
-  assert.deepEqual(await createSync(sdb, () => steam)(ME), { games: 3 });
+  assert.deepEqual(await createSync(sdb, () => steam, { reviewDelayMs: 0 })(ME), { games: 3 });
   const rows = sdb.prepare('SELECT appid, ach_done, ach_total FROM games ORDER BY appid').all();
   assert.deepEqual(rows.map((r) => ({ ...r })), [
     { appid: 1, ach_done: 1, ach_total: 2 },
@@ -354,4 +354,36 @@ test('sync skips a game whose achievements Steam fails on, keeping its old count
     { appid: 3, ach_done: 1, ach_total: 2 }
   ]);
   assert.ok(sdb.prepare('SELECT last_sync FROM users WHERE steam_id = ?').get(ME).last_sync, 'sync still finishes');
+});
+
+test('sync caches Steam review summaries per game, shared across members, and the games API returns them', async () => {
+  const { createSync } = await import('../src/sync.js');
+  const sdb = openDb(':memory:');
+  for (const id of [ME, FRIEND]) sdb.prepare("INSERT INTO users (steam_id, name) VALUES (?, 'x')").run(id);
+  const calls = [];
+  const steam = {
+    summary: async () => null,
+    ownedGames: async () => [1, 2, 3].map((appid) => ({ appid, name: `G${appid}`, playtime_forever: 0, playtime_2weeks: 0, last_played: null })),
+    achievements: async () => [],
+    reviewSummary: async (appid) => {
+      calls.push(appid);
+      if (appid === 2) throw new Error('store hiccup');
+      return appid === 1 ? 'Very Positive' : null;
+    }
+  };
+  const sync = createSync(sdb, () => steam, { reviewDelayMs: 0 });
+  await sync(ME);
+  assert.deepEqual(calls.sort(), [1, 2, 3]);
+  assert.deepEqual(sdb.prepare('SELECT appid, review_desc FROM app_reviews ORDER BY appid').all().map((r) => ({ ...r })),
+    [{ appid: 1, review_desc: 'Very Positive' }, { appid: 3, review_desc: null }], 'failed lookup left for next sync');
+
+  calls.length = 0;
+  await sync(FRIEND); // owns the same games: only the one that failed is fetched again
+  assert.deepEqual(calls, [2]);
+});
+
+test('games API includes the review summary', async () => {
+  db.prepare("INSERT INTO app_reviews (appid, review_desc, checked_at) VALUES (10, 'Mostly Positive', ?) ON CONFLICT(appid) DO UPDATE SET review_desc = excluded.review_desc").run(Date.now());
+  const games = await (await req('/api/games', { cookie: mine })).json();
+  assert.equal(games.find((g) => g.appid === 10).review_desc, 'Mostly Positive');
 });

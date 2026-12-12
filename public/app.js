@@ -18,6 +18,13 @@ function h(tag, attrs = {}, ...children) {
   return el;
 }
 
+function svg(tag, attrs = {}, ...children) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, v);
+  for (const c of children.flat()) if (c != null && c !== false) el.append(c instanceof Node ? c : String(c));
+  return el;
+}
+
 async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch(`/api${path}`, {
     method,
@@ -73,7 +80,7 @@ async function libraryScreen() {
 
   show(
     h('div', { class: 'row' },
-      h('div', {}, h('h1', {}, 'Your library'), h('div', { class: 'sub' }, `Last synced with Steam ${ago(me.lastSync)}`)),
+      h('div', {}, h('h1', {}, 'Dashboard'), h('div', { class: 'sub' }, `Last synced with Steam ${ago(me.lastSync)}`)),
       syncBtn),
     me.syncError && h('p', { class: 'notice', role: 'alert' }, me.syncError),
     !games.length && !me.syncing && !me.syncError && h('p', { class: 'empty' }, 'Nothing here yet. Press Sync now to pull your Steam library.'),
@@ -82,6 +89,7 @@ async function libraryScreen() {
       stat('Total playtime', hours(total), `${hours(recentMin)} in the last 2 weeks`),
       stat('Achievements', achAll ? `${Math.round((achDone / achAll) * 100)}%` : '\u2014', `${achDone} of ${achAll} unlocked`),
       stat('Backlog', games.filter((g) => g.status === 'Backlog').length)),
+    games.length > 0 && h('div', { class: 'grid', style: '--min:340px' }, statusDonut(games), reviewDonut(games)),
     recent.length && h('section', {},
       h('h2', { style: 'font-size:20px;margin-bottom:14px' }, 'Continue playing'),
       h('div', { class: 'grid', style: '--min:260px' }, recent.map(gameCard))),
@@ -145,6 +153,65 @@ function coverTile(g) {
     h('div', { class: 'tile-meta' }, h('span', {}, p != null ? `${p}%` : '\u2014'), h('span', {}, hours(g.playtime_forever))));
 }
 
+// ---------- Dashboard donuts ----------
+// Colors validated with the dataviz palette checker against the panel surface (#171C24).
+const STATUS_COLORS = { Backlog: '#338ced', Playing: '#e76624', Finished: '#00a888', Dropped: '#d28e05' };
+// Review sentiment is ordered, so it is a diverging scale: blue for positive (stronger = lighter on this dark surface),
+// a neutral gray for Mixed, red for negative.
+const REVIEW_BUCKETS = [
+  ['Overwhelmingly Positive', '#84b9f3', ['Overwhelmingly Positive']],
+  ['Very Positive', '#338ced', ['Very Positive']],
+  ['Mostly Positive', '#1b64be', ['Positive', 'Mostly Positive']],
+  ['Mixed', '#6b7280', ['Mixed']],
+  ['Negative', '#eb6263', ['Mostly Negative', 'Negative', 'Very Negative', 'Overwhelmingly Negative']]
+];
+const POSITIVE = new Set(['Overwhelmingly Positive', 'Very Positive', 'Mostly Positive']);
+
+// slices: [{ label, value, color }]. The legend doubles as the data table: every slice's count and share is written out.
+function donut(title, slices, caption) {
+  const total = slices.reduce((a, s) => a + s.value, 0);
+  const R = 60, W = 26, C = 2 * Math.PI * R, GAP = 2;
+  let start = 0;
+  const shown = slices.filter((s) => s.value > 0);
+  const arcs = shown.map((s) => {
+    const len = (s.value / total) * C;
+    const arc = svg('circle', { class: 'donut-seg', cx: 80, cy: 80, r: R, fill: 'none', stroke: s.color, 'stroke-width': W,
+      'stroke-dasharray': `${Math.max(len - (shown.length > 1 ? GAP : 0), 0.5)} ${C}`, 'stroke-dashoffset': -start,
+      transform: 'rotate(-90 80 80)', tabindex: 0, 'aria-label': `${s.label}: ${s.value} (${Math.round((s.value / total) * 100)}%)` },
+      svg('title', {}, `${s.label}: ${s.value} (${Math.round((s.value / total) * 100)}%)`));
+    start += len;
+    return arc;
+  });
+  const legend = h('ul', { class: 'donut-legend' }, slices.map((s) => h('li', {},
+    h('span', { class: 'swatch', style: `background:${s.color}`, 'aria-hidden': 'true' }),
+    h('span', { class: 'donut-label' }, s.label),
+    h('span', { class: 'donut-value' }, total ? `${s.value} \u00b7 ${Math.round((s.value / total) * 100)}%` : '0'))));
+  return h('section', { class: 'panel donut-panel' },
+    h('h2', { class: 'donut-title' }, title),
+    total
+      ? h('div', { class: 'donut-body' },
+          svg('svg', { viewBox: '0 0 160 160', width: 170, height: 170, role: 'img', 'aria-label': `${title}: ${slices.map((s) => `${s.label} ${s.value}`).join(', ')}` }, arcs),
+          legend)
+      : h('p', { class: 'empty' }, 'No data yet. It fills in as your library syncs.'),
+    total > 0 && h('p', { class: 'donut-caption' }, caption));
+}
+
+function statusDonut(games) {
+  const slices = STATUSES.map((st) => ({ label: st, color: STATUS_COLORS[st], value: games.filter((g) => g.status === st).length }));
+  const backlog = slices.find((s) => s.label === 'Backlog').value;
+  return donut('Status breakdown', slices, h('span', {}, h('strong', {}, backlog), ' in backlog'));
+}
+
+function reviewDonut(games) {
+  const rated = games.filter((g) => g.review_desc);
+  const slices = REVIEW_BUCKETS.map(([label, color, descs]) => ({ label, color, value: rated.filter((g) => descs.includes(g.review_desc)).length }));
+  const counted = slices.reduce((a, s) => a + s.value, 0);
+  const positive = slices.filter((s) => POSITIVE.has(s.label)).reduce((a, s) => a + s.value, 0);
+  return donut('Review sentiment', slices, counted
+    ? h('span', {}, h('strong', {}, `${Math.round((positive / counted) * 100)}%`), ' positive', h('span', { class: 'sub' }, ` \u00b7 Steam reviews for ${counted} of ${games.length} games`))
+    : null);
+}
+
 function stat(label, value, hint) {
   return h('div', { class: 'panel stat' }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), hint && h('div', { class: 'hint' }, hint));
 }
@@ -177,7 +244,7 @@ async function gameScreen(appid) {
 
   const hero = h('div', { class: 'hero' },
     h('div', { class: 'row', style: 'width:100%;align-items:flex-end' },
-      h('div', {}, h('a', { href: '#/library', style: 'font-size:14px;color:#DDEDEA' }, '← Back to library'),
+      h('div', {}, h('a', { href: '#/games', style: 'font-size:14px;color:#DDEDEA' }, '← All games'),
         h('h1', { style: 'font-size:36px;color:#fff;margin-top:8px' }, g.name),
         h('div', { style: 'color:#D2E4E1;font-size:14px' }, g.last_played ? `Last played ${new Date(g.last_played * 1000).toLocaleDateString()}` : 'Not played yet')),
       h('label', { class: 'field', for: 'status', style: 'color:#DDEDEA' }, 'Status', statusSel)));
@@ -533,17 +600,17 @@ async function pollSync() {
     me = await api('/me').catch(() => null);
   }
   polling = false;
-  if (me && location.hash.startsWith('#/library')) route();
+  if (me && /^(#\/(dashboard|library|games))?$/.test(location.hash)) route();
 }
 
 // ---------- Routing ----------
 async function route() {
-  const [, name, arg] = (location.hash || '#/library').split('/');
+  const [, name, arg] = (location.hash || '#/dashboard').split('/');
   if (name === 'share' && arg) return shareScreen(arg).catch(() => show(h('p', { class: 'notice' }, 'Could not load this list.')));
   nav.hidden = !me;
   if (!me) return loginScreen();
   nav.querySelectorAll('[data-route]').forEach((a) => a.toggleAttribute('aria-current', false));
-  nav.querySelector(`[data-route="${name === 'game' ? 'library' : name === 'list' ? 'lists' : name}"]`)?.setAttribute('aria-current', 'page');
+  nav.querySelector(`[data-route="${name === 'list' ? 'lists' : ['game', 'library', 'dashboard', undefined].includes(name) ? 'dashboard' : name}"]`)?.setAttribute('aria-current', 'page');
   try {
     if (name === 'watchlist') await watchlistScreen();
     else if (name === 'settings') await settingsScreen();
@@ -554,7 +621,7 @@ async function route() {
     else if (name === 'game' && /^\d+$/.test(arg || '')) await gameScreen(arg);
     else await libraryScreen();
   } catch (err) {
-    if (me) show(h('p', { class: 'notice', role: 'alert' }, err.message), h('a', { href: '#/library' }, 'Back to library'));
+    if (me) show(h('p', { class: 'notice', role: 'alert' }, err.message), h('a', { href: '#/dashboard' }, 'Back to dashboard'));
   }
 }
 
