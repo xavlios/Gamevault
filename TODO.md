@@ -19,6 +19,7 @@ What's planned, roughly in priority order. Tick items off as they ship.
 - [ ] "Pick for me" random button that respects your filters
 
 ## More statuses and organization
+- [x] 0.4: All games on its own tab, with a Grid (cover art) / List (table) view switch
 - [ ] More statuses: Next, Unfinished, Live service, Skip (alongside Backlog, Playing, Finished, Dropped)
 - [ ] Priority and custom tags on each game
 - [ ] Auto-hide non-games (soundtracks, tools, SDKs, demos) with a restorable hidden list

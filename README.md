@@ -8,8 +8,10 @@ A self-hosted home for your games: your Steam library with playtime, achievement
 
 These use made-up demo games and players.
 
-| Game page: achievements, notes, friends | Watchlist for games not on Steam |
+| All games: grid view | All games: list view |
 |---|---|
+| ![All games grid](docs/screenshots/all-games-grid.png) | ![All games list](docs/screenshots/all-games-list.png) |
+| **Game page: achievements, notes, friends** | **Watchlist for games not on Steam** |
 | ![Game page](docs/screenshots/game-detail.png) | ![Watchlist](docs/screenshots/watchlist.png) |
 | **Play order list: private and public notes** | **The read-only page viewers see** |
 | ![Play order list](docs/screenshots/play-list.png) | ![Shared play order list](docs/screenshots/play-list-shared.png) |
@@ -22,6 +24,7 @@ These use made-up demo games and players.
 
 - **Sign in through Steam** (OpenID). Gamevault never sees anyone's Steam password.
 - **Library sync:** owned games, total and last-2-weeks playtime, achievement counts.
+- **All games tab:** browse your whole library as a **grid of cover art** (title, achievement % and hours under each cover) or as a **list** table, filtered by status and searchable. Your choice of view is remembered in that browser.
 - **Statuses and notes:** mark each game Backlog, Playing, Finished or Dropped, and keep private notes on it.
 - **Game page:** achievements sorted rarest first, and friends on the same server who also played it.
 - **Watchlist:** track games that aren't in your Steam library (unreleased, other platforms, jam games) with release date, platforms and notes.
@@ -152,6 +155,8 @@ npm ci
 npm audit --omit=dev
 sudo systemctl restart gamevault
 ```
+
+**Upgrading to 0.4:** nothing to change. All games moved from the bottom of the Library page to its own tab, with a Grid/List switch.
 
 **Upgrading to 0.3.1:** nothing to change. Fixes syncs failing when Steam errors on one game's achievements.
 

@@ -33,6 +33,7 @@ async function api(path, { method = 'GET', body } = {}) {
 const hours = (min) => `${(min / 60).toFixed(min >= 600 ? 0 : 1)} h`;
 const pct = (g) => (g.ach_total ? Math.round((g.ach_done / g.ach_total) * 100) : null);
 const cover = (appid) => `https://cdn.cloudflare.steamstatic.com/steam/apps/${appid}/header.jpg`;
+const portrait = (appid) => `https://cdn.cloudflare.steamstatic.com/steam/apps/${appid}/library_600x900.jpg`;
 const ago = (ms) => {
   if (!ms) return 'never';
   const m = Math.round((Date.now() - ms) / 60000);
@@ -67,52 +68,81 @@ async function libraryScreen() {
   const total = games.reduce((a, g) => a + g.playtime_forever, 0);
   const recentMin = games.reduce((a, g) => a + g.playtime_2weeks, 0);
 
-  const syncBtn = h('button', { class: 'btn', type: 'button', disabled: me.syncing, onClick: syncNow }, me.syncing ? 'Syncing…' : 'Sync now');
-  const tableBody = h('tbody');
-  const search = h('input', { class: 'input', type: 'search', placeholder: 'Search games', 'aria-label': 'Search games', value: librarySearch,
-    onInput: (e) => { librarySearch = e.target.value; fillTable(); } });
-
-  function fillTable() {
-    const q = librarySearch.trim().toLowerCase();
-    const rows = games.filter((g) => (libraryFilter === 'All' || g.status === libraryFilter) && (!q || g.name.toLowerCase().includes(q)));
-    tableBody.replaceChildren(...(rows.length ? rows.map((g) => h('tr', {},
-      h('td', {}, h('a', { href: `#/game/${g.appid}` }, g.name)),
-      h('td', {}, h('span', { class: `status s-${g.status}` }, g.status)),
-      h('td', {}, hours(g.playtime_forever)),
-      h('td', {}, g.ach_total ? `${g.ach_done} / ${g.ach_total}` : '—'),
-      h('td', {}, g.notes ? (g.notes.length > 60 ? g.notes.slice(0, 60) + '…' : g.notes) : '—')))
-      : [h('tr', {}, h('td', { colspan: 5, class: 'empty' }, 'No games match.'))]));
-  }
-
-  const pills = h('div', { class: 'pills', role: 'group', 'aria-label': 'Filter by status' },
-    ['All', ...STATUSES].map((s) => h('button', { class: 'pill', type: 'button', 'aria-pressed': String(s === libraryFilter),
-      onClick: (e) => { libraryFilter = s; pills.querySelectorAll('.pill').forEach((p) => p.setAttribute('aria-pressed', String(p === e.currentTarget))); fillTable(); } }, s)));
-
+  const syncBtn = h('button', { class: 'btn', type: 'button', disabled: me.syncing, onClick: syncNow }, me.syncing ? 'Syncing\u2026' : 'Sync now');
   const recent = games.filter((g) => g.playtime_2weeks > 0).slice(0, 3);
-  fillTable();
 
   show(
     h('div', { class: 'row' },
       h('div', {}, h('h1', {}, 'Your library'), h('div', { class: 'sub' }, `Last synced with Steam ${ago(me.lastSync)}`)),
-      h('div', { class: 'row' }, search, syncBtn)),
+      syncBtn),
     me.syncError && h('p', { class: 'notice', role: 'alert' }, me.syncError),
     !games.length && !me.syncing && !me.syncError && h('p', { class: 'empty' }, 'Nothing here yet. Press Sync now to pull your Steam library.'),
     h('div', { class: 'grid' },
       stat('Games owned', games.length),
       stat('Total playtime', hours(total), `${hours(recentMin)} in the last 2 weeks`),
-      stat('Achievements', achAll ? `${Math.round((achDone / achAll) * 100)}%` : '—', `${achDone} of ${achAll} unlocked`),
+      stat('Achievements', achAll ? `${Math.round((achDone / achAll) * 100)}%` : '\u2014', `${achDone} of ${achAll} unlocked`),
       stat('Backlog', games.filter((g) => g.status === 'Backlog').length)),
     recent.length && h('section', {},
       h('h2', { style: 'font-size:20px;margin-bottom:14px' }, 'Continue playing'),
       h('div', { class: 'grid', style: '--min:260px' }, recent.map(gameCard))),
-    h('section', {},
-      h('div', { class: 'row', style: 'margin-bottom:14px' }, h('h2', { style: 'font-size:20px' }, 'All games'), pills),
-      h('div', { class: 'panel table-wrap', style: 'padding:0' },
-        h('table', {},
-          h('thead', {}, h('tr', {}, ['Game', 'Status', 'Playtime', 'Achievements', 'Notes'].map((t) => h('th', { scope: 'col' }, t)))),
-          tableBody))));
+    games.length > 0 && h('a', { href: '#/games', class: 'btn ghost', style: 'display:inline-flex;align-items:center;align-self:flex-start' }, `See all ${games.length} games \u2192`));
 
   if (me.syncing) pollSync();
+}
+
+// All games: its own tab, with a Grid (cover art) or List (table) view. The choice is remembered per browser.
+const VIEW_KEY = 'gv_games_view';
+const savedView = () => { try { return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid'; } catch { return 'grid'; } };
+
+async function gamesScreen() {
+  const games = await api('/games');
+  let view = savedView();
+  const out = h('div');
+  const count = h('span', { class: 'sub', role: 'status' });
+  const search = h('input', { class: 'input', type: 'search', placeholder: 'Search games', 'aria-label': 'Search games', value: librarySearch,
+    onInput: (e) => { librarySearch = e.target.value; fill(); } });
+
+  function fill() {
+    const q = librarySearch.trim().toLowerCase();
+    const rows = games.filter((g) => (libraryFilter === 'All' || g.status === libraryFilter) && (!q || g.name.toLowerCase().includes(q)));
+    count.textContent = `${rows.length} ${rows.length === 1 ? 'game' : 'games'}`;
+    if (!rows.length) return out.replaceChildren(h('p', { class: 'empty' }, 'No games match.'));
+    out.replaceChildren(view === 'grid'
+      ? h('div', { class: 'cover-grid' }, rows.map(coverTile))
+      : h('div', { class: 'panel table-wrap', style: 'padding:0' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['Game', 'Status', 'Playtime', 'Achievements', 'Notes'].map((t) => h('th', { scope: 'col' }, t)))),
+          h('tbody', {}, rows.map((g) => h('tr', {},
+            h('td', {}, h('a', { href: `#/game/${g.appid}` }, g.name)),
+            h('td', {}, h('span', { class: `status s-${g.status}` }, g.status)),
+            h('td', {}, hours(g.playtime_forever)),
+            h('td', {}, g.ach_total ? `${g.ach_done} / ${g.ach_total}` : '\u2014'),
+            h('td', {}, g.notes ? (g.notes.length > 60 ? g.notes.slice(0, 60) + '\u2026' : g.notes) : '\u2014')))))));
+  }
+
+  const toggle = (group, attr) => (e) => group.querySelectorAll('button').forEach((b) => b.setAttribute(attr, String(b === e.currentTarget)));
+  const pills = h('div', { class: 'pills', role: 'group', 'aria-label': 'Filter by status' },
+    ['All', ...STATUSES].map((st) => h('button', { class: 'pill', type: 'button', 'aria-pressed': String(st === libraryFilter),
+      onClick: (e) => { libraryFilter = st; toggle(pills, 'aria-pressed')(e); fill(); } }, st)));
+  const views = h('div', { class: 'pills', role: 'group', 'aria-label': 'View' },
+    [['grid', 'Grid'], ['list', 'List']].map(([v, label]) => h('button', { class: 'pill', type: 'button', 'aria-pressed': String(v === view),
+      onClick: (e) => { view = v; try { localStorage.setItem(VIEW_KEY, v); } catch {} toggle(views, 'aria-pressed')(e); fill(); } }, label)));
+
+  fill();
+  show(
+    h('div', { class: 'row' }, h('div', {}, h('h1', {}, 'All games'), count), search),
+    h('div', { class: 'row' }, pills, views),
+    out);
+}
+
+// Steam's tall library art, falling back to the wide header image for games that don't have it.
+function coverTile(g) {
+  const p = pct(g);
+  const img = h('img', { src: portrait(g.appid), alt: '', loading: 'lazy',
+    onError: () => { if (!img.dataset.fallback) { img.dataset.fallback = '1'; img.src = cover(g.appid); } } });
+  return h('a', { class: 'tile', href: `#/game/${g.appid}` },
+    h('div', { class: 'tile-art' }, img, g.status !== 'Backlog' && h('span', { class: `status s-${g.status} tile-badge` }, g.status)),
+    h('div', { class: 'tile-title' }, g.name),
+    h('div', { class: 'tile-meta' }, h('span', {}, p != null ? `${p}%` : '\u2014'), h('span', {}, hours(g.playtime_forever))));
 }
 
 function stat(label, value, hint) {
@@ -517,6 +547,7 @@ async function route() {
   try {
     if (name === 'watchlist') await watchlistScreen();
     else if (name === 'settings') await settingsScreen();
+    else if (name === 'games') await gamesScreen();
     else if (name === 'lists') await listsScreen();
     else if (name === 'list' && /^\d+$/.test(arg || '')) await listScreen(arg);
     else if (name === 'admin' && me.isOwner) await adminScreen();
