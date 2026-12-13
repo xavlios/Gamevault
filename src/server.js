@@ -5,6 +5,7 @@ import { createSync } from './sync.js';
 import { createApp } from './app.js';
 import { createSteamFor } from './steamKeys.js';
 import { createReviewQueue } from './reviewQueue.js';
+import { createWishlist } from './wishlist.js';
 
 let config;
 try {
@@ -33,7 +34,9 @@ async function checkKey(key, steamId) {
 
 // Review lookups send no API key, so the server's client is fine for everyone.
 const reviewQueue = createReviewQueue(db, serverSteam, { log: (event, details) => console.warn(JSON.stringify({ at: new Date().toISOString(), event, ...details })) });
-const app = createApp({ config, db, steamFor, serverSteam, checkKey, reviewQueue, syncFn: createSync(db, steamFor) });
+// Wishlist calls are keyless too.
+const wishlist = createWishlist(db, serverSteam, { country: config.storeCountry });
+const app = createApp({ config, db, steamFor, serverSteam, checkKey, reviewQueue, wishlist, syncFn: createSync(db, steamFor) });
 
 app.listen(config.port, config.host, () => {
   console.log(`Gamevault listening on http://${config.host}:${config.port} (public URL ${config.baseUrl})`);

@@ -5,6 +5,7 @@ import { openDb, seedMembers } from '../src/db.js';
 import { encrypt, decrypt } from '../src/secrets.js';
 import { createReviewQueue } from '../src/reviewQueue.js';
 import { createSteamFor } from '../src/steamKeys.js';
+import { createWishlist } from '../src/wishlist.js';
 import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { verifyAssertion, loginUrl } from '../src/steam.js';
@@ -30,6 +31,11 @@ const fakeSteam = {
 };
 const reviewCalls = { all: 0, recent: 0 };
 const appQueue = createReviewQueue(db, fakeSteam, { delayMs: 0 });
+const wishCalls = { wishlist: 0, store: 0 };
+fakeSteam.wishlist = async (id) => { wishCalls.wishlist++; return id === ME ? [{ appid: 10, priority: 2, date_added: 1700000000 }, { appid: 20, priority: 1, date_added: 1710000000 }] : []; };
+fakeSteam.storeItems = async (appids) => { wishCalls.store++; return appids.map((appid) => ({ appid, name: `Store ${appid}`, is_free: 0, coming_soon: 0, release_date: 1600000000,
+  release_display: null, price_cents: 999, original_cents: 1999, discount_pct: 50, price_text: '$9.99', original_text: '$19.99', review_label: 'Very Positive', review_pct: 90, review_count: 1234 })); };
+const appWishlist = createWishlist(db, fakeSteam, { country: 'US' });
 let server;
 let nextLogin = null; // the SteamID the fake Steam login returns
 const usedKeys = [];
@@ -51,6 +57,7 @@ before(async () => {
   const app = createApp({
     config, db, syncFn: async () => { syncCalls++; },
     reviewQueue: appQueue,
+    wishlist: appWishlist,
     steamFor: createSteamFor({ db, config, makeClient: (key) => { usedKeys.push(key); return fakeSteam; }, serverClient: fakeSteam }),
     serverSteam: fakeSteam,
     checkKey: async (key) => key === 'B'.repeat(32),
@@ -565,4 +572,87 @@ test('sync refuses to run for a member without a key', async () => {
   const { createSync } = await import('../src/sync.js');
   const sdb = openDb(':memory:');
   await assert.rejects(createSync(sdb, () => null)(FRIEND), (err) => err.code === 'NO_KEY');
+});
+
+// ---- Steam wishlist ----
+test('wishlist and store details use keyless Steam calls and parse prices, sales, release and reviews', async () => {
+  const { createSteamApi } = await import('../src/steam.js');
+  const urls = [];
+  const fetchFn = async (url) => {
+    urls.push(url);
+    if (url.includes('GetWishlist')) return new Response(JSON.stringify({ response: { items: [{ appid: 620, priority: 0, date_added: 1700000000 }] } }));
+    return new Response(JSON.stringify({ response: { store_items: [
+      { appid: 620, name: 'Portal 2', is_free: false, release: { steam_release_date: 1303171200 },
+        best_purchase_option: { final_price_in_cents: '199', original_price_in_cents: '999', discount_pct: 80, formatted_final_price: '$1.99', formatted_original_price: '$9.99' },
+        reviews: { summary_filtered: { review_count: 300000, percent_positive: 98, review_score_label: 'Overwhelmingly Positive' } } },
+      { appid: 999, name: 'Soon', release: { is_coming_soon: true, coming_soon_display: 'Q1 2027' } },
+      { appid: 5, name: 'Full price', best_purchase_option: { final_price_in_cents: '2999', formatted_final_price: '$29.99' } }
+    ] } }));
+  };
+  const steam = createSteamApi('K'.repeat(32), fetchFn);
+  assert.deepEqual(await steam.wishlist(ME), [{ appid: 620, priority: 0, date_added: 1700000000 }]);
+  const items = await steam.storeItems([620, 999, 5], 'GB');
+  assert.deepEqual(items[0], { appid: 620, name: 'Portal 2', is_free: 0, coming_soon: 0, release_date: 1303171200, release_display: null,
+    price_cents: 199, original_cents: 999, discount_pct: 80, price_text: '$1.99', original_text: '$9.99',
+    review_label: 'Overwhelmingly Positive', review_pct: 98, review_count: 300000 });
+  assert.equal(items[1].coming_soon, 1);
+  assert.equal(items[1].release_display, 'Q1 2027');
+  assert.equal(items[1].price_cents, null, 'no price before release');
+  assert.equal(items[2].original_cents, 2999, 'not on sale: original = final');
+  for (const u of urls) assert.ok(!u.includes('KKKK') && !/[?&]key=/.test(u), 'no API key sent');
+  const input = JSON.parse(new URL(urls[1]).searchParams.get('input_json'));
+  assert.equal(input.context.country_code, 'GB');
+  assert.deepEqual(input.ids, [{ appid: 620 }, { appid: 999 }, { appid: 5 }]);
+});
+
+test('wishlist refresh: saves the list, batches store lookups by 100, caches, and keeps the old copy if Steam fails', async () => {
+  const wdb = openDb(':memory:');
+  wdb.prepare("INSERT INTO users (steam_id, name) VALUES (?, 'x')").run(ME);
+  let fail = false;
+  const batches = [];
+  const steam = {
+    wishlist: async () => { if (fail) throw new Error('down'); return Array.from({ length: 150 }, (_, i) => ({ appid: i + 1, priority: i, date_added: 1700000000 + i })); },
+    storeItems: async (ids) => { batches.push(ids.length); return ids.map((appid) => ({ appid, name: `G${appid}`, is_free: 0, coming_soon: 0, release_date: null, release_display: null,
+      price_cents: 100, original_cents: 100, discount_pct: 0, price_text: '$1.00', original_text: null, review_label: null, review_pct: null, review_count: null })); }
+  };
+  const w = createWishlist(wdb, steam);
+  const t0 = Date.parse('2026-12-13T12:00:00Z');
+  const first = await w.get(ME, { now: t0 });
+  assert.equal(first.items.length, 150);
+  assert.deepEqual(batches, [100, 50]);
+  assert.equal(first.items.find((i) => i.appid === 7).name, 'G7');
+
+  batches.length = 0;
+  await w.get(ME, { now: t0 + 30 * 60_000 }); // within the hour: no Steam calls
+  await w.get(ME, { now: t0 + 2 * 3_600_000 }); // wishlist re-read, store details still fresh (6 h)
+  assert.deepEqual(batches, []);
+
+  fail = true;
+  const stale = await w.get(ME, { force: true, now: t0 + 3 * 3_600_000 });
+  assert.equal(stale.items.length, 150, 'last saved copy kept');
+  assert.match(stale.error, /last saved wishlist/);
+});
+
+test('wishlist API is per member, works without an API key, and refresh is rate limited', async () => {
+  const mineList = await (await req('/api/wishlist', { cookie: mine })).json();
+  assert.deepEqual(mineList.items.map((i) => i.appid).sort(), [10, 20]);
+  assert.equal(mineList.items[0].price_text, '$9.99');
+  assert.equal(mineList.country, 'US');
+
+  db.prepare('UPDATE users SET api_key_enc = NULL WHERE steam_id = ?').run(FRIEND);
+  const theirs = await req('/api/wishlist', { cookie: friends });
+  assert.equal(theirs.status, 200, 'no API key needed');
+  assert.deepEqual((await theirs.json()).items, [], 'never sees another member\'s wishlist');
+
+  assert.equal((await req('/api/wishlist')).status, 401);
+  const codes = [];
+  for (let i = 0; i < 7; i++) codes.push((await req('/api/wishlist?refresh=1', { cookie: mine })).status);
+  assert.deepEqual(codes, [200, 200, 200, 200, 200, 200, 429]);
+});
+
+test('store country setting is validated', () => {
+  const base = { STEAM_API_KEY: 'A'.repeat(32), BASE_URL: BASE, OWNER_STEAM_ID: ME, SECRET_KEY: SECRET };
+  assert.equal(loadConfig(base).storeCountry, 'US');
+  assert.equal(loadConfig({ ...base, STORE_COUNTRY: 'gb' }).storeCountry, 'GB');
+  assert.throws(() => loadConfig({ ...base, STORE_COUNTRY: 'USA' }), /STORE_COUNTRY/);
 });

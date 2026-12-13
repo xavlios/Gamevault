@@ -49,7 +49,7 @@ const ago = (ms) => {
 const STATUSES = ['Backlog', 'Playing', 'Finished', 'Dropped'];
 
 function show(...nodes) {
-  view.replaceChildren(...nodes.filter((n) => n != null && n !== false && n !== 0));
+  view.replaceChildren(...nodes.flat().filter((n) => n != null && n !== false && n !== 0));
   view.focus({ preventScroll: true });
 }
 
@@ -455,7 +455,7 @@ function deleteAccountPanel() {
     } catch (err) { msg.textContent = err.message; btn.disabled = false; }
   } },
     h('h2', { style: 'font-size:18px' }, 'Delete my account'),
-    h('p', { style: 'margin:0;color:var(--soft)' }, 'This permanently deletes your synced library, statuses, notes, watchlist, play lists (and their share links) and your saved API key, and signs you out everywhere. You\u2019ll need a new invite to come back. This cannot be undone.'),
+    h('p', { style: 'margin:0;color:var(--soft)' }, 'This permanently deletes your synced library, statuses, notes, Steam wishlist copy, watchlist, play lists (and their share links) and your saved API key, and signs you out everywhere. You\u2019ll need a new invite to come back. This cannot be undone.'),
     h('label', { class: 'field', for: 'delete-confirm' }, 'Type DELETE to confirm', confirmInput),
     h('div', {}, btn), msg);
 }
@@ -472,6 +472,7 @@ async function privacyScreen() {
     li('Your SteamID, Steam display name and avatar link, from your public Steam profile.',
       'Your Steam library: games owned, playtime, last played dates and achievement counts. Gamevault only fetches it when you sign in, press Sync or open a game\u2019s page.',
       'What you add: game statuses, notes, watchlist entries and play lists.',
+      'Your Steam wishlist (which games, their order and when you added them), fetched when you open the Wishlist page. It needs your Steam profile\u2019s Game details to be public.',
       'Your own Steam API key, which members add in Settings to sync. It is encrypted and never shown again.',
       'Sign-in sessions, stored only as one-way hashes.',
       'Steam review ratings for games. These are about games, not people.',
@@ -556,6 +557,132 @@ async function adminScreen() {
               && act(() => api(`/admin/members/${m.steam_id}`, { method: 'DELETE' }))() }, 'Remove'),
             h('button', { class: 'link', type: 'button', style: 'color:#F09A9A', onClick: () => confirm(`Remove ${m.name || m.steam_id} AND permanently delete their library, notes and watchlist? This cannot be undone.`)
               && act(() => api(`/admin/members/${m.steam_id}?purge=1`, { method: 'DELETE' }))() }, 'Remove + delete data'))))))))));
+}
+
+// ---------- Steam wishlist ----------
+const WISH_SORTS = [
+  ['rank', 'Your rank'],
+  ['added_new', 'Date added (newest)'],
+  ['added_old', 'Date added (oldest)'],
+  ['discount', 'Biggest discount'],
+  ['price_low', 'Price (low to high)'],
+  ['price_high', 'Price (high to low)'],
+  ['release_new', 'Release date (newest)'],
+  ['release_old', 'Release date (oldest)'],
+  ['reviews', 'Review score'],
+  ['name', 'Name (A to Z)']
+];
+const WISH_FILTERS = ['All', 'On sale', 'Released', 'Coming soon', 'Free'];
+const WISH_SORT_KEY = 'gv_wishlist_sort';
+let wishFilter = 'All';
+let wishSearch = '';
+
+// Missing values (no price yet, no release date, no reviews) always sort last, whichever direction.
+const by = (get, dir = 1) => (a, b) => {
+  const x = get(a), y = get(b);
+  if (x == null && y == null) return 0;
+  if (x == null) return 1;
+  if (y == null) return -1;
+  return typeof x === 'string' ? x.localeCompare(y) * dir : (x - y) * dir;
+};
+const priceOf = (w) => (w.is_free ? 0 : w.price_cents);
+const WISH_COMPARE = {
+  rank: by((w) => w.priority),
+  added_new: by((w) => w.date_added, -1),
+  added_old: by((w) => w.date_added),
+  discount: (a, b) => (b.discount_pct || 0) - (a.discount_pct || 0) || by(priceOf)(a, b),
+  price_low: by(priceOf),
+  price_high: by(priceOf, -1),
+  release_new: by((w) => w.release_date, -1),
+  release_old: by((w) => w.release_date),
+  reviews: (a, b) => by((w) => w.review_pct, -1)(a, b) || by((w) => w.review_count, -1)(a, b),
+  name: by((w) => w.name || '')
+};
+const WISH_MATCH = {
+  All: () => true,
+  'On sale': (w) => w.discount_pct > 0,
+  Released: (w) => !w.coming_soon,
+  'Coming soon': (w) => w.coming_soon,
+  Free: (w) => w.is_free
+};
+
+function releaseText(w) {
+  if (w.coming_soon) return w.release_display || 'Coming soon';
+  return w.release_date ? `Released ${new Date(w.release_date * 1000).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}` : null;
+}
+
+function priceBlock(w) {
+  if (w.is_free) return h('div', { class: 'wish-price' }, h('span', { class: 'wish-final' }, 'Free'));
+  if (w.price_text == null) return h('div', { class: 'wish-price' }, h('span', { class: 'sub' }, w.coming_soon ? 'Not priced yet' : 'Price unavailable'));
+  return h('div', { class: 'wish-price' },
+    w.discount_pct > 0 && h('span', { class: 'wish-discount' }, `-${w.discount_pct}%`),
+    h('div', { class: 'wish-amounts' },
+      w.discount_pct > 0 && w.original_text && h('s', { class: 'sub' }, w.original_text),
+      h('span', { class: 'wish-final' }, w.price_text)));
+}
+
+function wishRow(w, rank) {
+  const name = w.name || `App ${w.appid}`;
+  const reviews = w.review_label && [w.review_label, w.review_pct != null ? `${w.review_pct}%` : null, w.review_count ? `${fmt(w.review_count)} reviews` : null].filter(Boolean).join(' \u00b7 ');
+  return h('li', { class: 'panel wish-row' },
+    h('img', { src: cover(w.appid), alt: '', loading: 'lazy', class: 'wish-art' }),
+    h('div', { class: 'wish-info' },
+      h('a', { class: 'wish-name', href: `https://store.steampowered.com/app/${w.appid}/`, target: '_blank', rel: 'noopener noreferrer' }, name),
+      h('div', { class: 'sub' }, [rank ? `#${rank} on your list` : null,
+        w.date_added ? `Added ${new Date(w.date_added * 1000).toLocaleDateString()}` : null, releaseText(w)].filter(Boolean).join(' \u00b7 ')),
+      reviews && h('div', { class: 'wish-reviews' }, h('span', { class: 'swatch', style: `background:${reviewColor(w.review_label)}`, 'aria-hidden': 'true' }), reviews)),
+    priceBlock(w));
+}
+
+async function wishlistScreen({ force = false } = {}) {
+  const data = await api(`/wishlist${force ? '?refresh=1' : ''}`);
+  let sort = 'rank';
+  try { const saved = localStorage.getItem(WISH_SORT_KEY); if (WISH_COMPARE[saved]) sort = saved; } catch {}
+  const list = h('ol', { class: 'wish-list' });
+  // Rank = position when sorted by Steam's priority, so it matches the order on your Steam wishlist page.
+  const rankOf = new Map([...data.items].sort(WISH_COMPARE.rank).map((w, i) => [w.appid, i + 1]));
+  const count = h('span', { class: 'sub', role: 'status' });
+
+  function fill() {
+    const q = wishSearch.trim().toLowerCase();
+    const rows = data.items.filter((w) => WISH_MATCH[wishFilter](w) && (!q || (w.name || '').toLowerCase().includes(q))).sort(WISH_COMPARE[sort]);
+    count.textContent = `${rows.length} of ${data.items.length} ${data.items.length === 1 ? 'game' : 'games'}`;
+    list.replaceChildren(...(rows.length ? rows.map((w) => wishRow(w, rankOf.get(w.appid))) : [h('li', { class: 'empty' }, 'No games match.')]));
+  }
+
+  const sortSelect = h('select', { class: 'input', id: 'wish-sort', onChange: (e) => { sort = e.target.value; try { localStorage.setItem(WISH_SORT_KEY, sort); } catch {} fill(); } },
+    WISH_SORTS.map(([v, label]) => h('option', { value: v, selected: v === sort }, label)));
+  const pills = h('div', { class: 'pills', role: 'group', 'aria-label': 'Filter wishlist' },
+    WISH_FILTERS.map((f) => h('button', { class: 'pill', type: 'button', 'aria-pressed': String(f === wishFilter),
+      onClick: (e) => { wishFilter = f; pills.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); fill(); } }, f)));
+  const search = h('input', { class: 'input', type: 'search', placeholder: 'Search wishlist', 'aria-label': 'Search wishlist', value: wishSearch,
+    onInput: (e) => { wishSearch = e.target.value; fill(); } });
+  const refreshBtn = h('button', { class: 'btn ghost', type: 'button', onClick: async () => {
+    refreshBtn.disabled = true; refreshBtn.textContent = 'Refreshing\u2026';
+    await wishlistScreen({ force: true }).catch((err) => { refreshBtn.disabled = false; refreshBtn.textContent = err.message; });
+  } }, 'Refresh');
+
+  const onSale = data.items.filter((w) => w.discount_pct > 0);
+  const best = onSale.reduce((a, w) => (!a || w.discount_pct > a.discount_pct ? w : a), null);
+  fill();
+  show(
+    h('div', { class: 'row' },
+      h('div', {}, h('h1', {}, 'Wishlist'),
+        h('div', { class: 'sub' }, `From your Steam wishlist \u00b7 updated ${ago(data.checkedAt)} \u00b7 ${data.country} store prices`)),
+      refreshBtn),
+    data.error && h('p', { class: 'notice', role: 'alert' }, data.error),
+    data.items.length
+      ? [h('div', { class: 'grid' },
+          stat('Games', data.items.length),
+          stat('On sale now', onSale.length),
+          stat('Biggest discount', best ? `-${best.discount_pct}%` : '\u2014', best?.name),
+          stat('Coming soon', data.items.filter((w) => w.coming_soon).length)),
+        h('div', { class: 'row' }, h('div', { class: 'row', style: 'justify-content:flex-start' }, h('label', { class: 'sub', for: 'wish-sort' }, 'Sort by'), sortSelect), search),
+        h('div', { class: 'row' }, pills, count),
+        list]
+      : !data.error && h('div', { class: 'notice', style: 'display:flex;flex-direction:column;gap:8px' },
+          h('strong', {}, 'No wishlist games found'),
+          h('span', {}, 'Either your Steam wishlist is empty, or your Steam profile\u2019s Game details are private (Steam treats both the same). To show it here, set Game details to Public in Steam\u2019s privacy settings, then press Refresh.')));
 }
 
 // ---------- Play order lists ----------
@@ -748,6 +875,7 @@ async function route() {
     if (name === 'watchlist') await watchlistScreen();
     else if (name === 'settings') await settingsScreen();
     else if (name === 'games') await gamesScreen();
+    else if (name === 'wishlist') await wishlistScreen();
     else if (name === 'lists') await listsScreen();
     else if (name === 'list' && /^\d+$/.test(arg || '')) await listScreen(arg);
     else if (name === 'admin' && me.isOwner) await adminScreen();

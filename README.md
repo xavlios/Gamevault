@@ -11,6 +11,8 @@ These use made-up demo games and players.
 | All games: grid view | All games: list view |
 |---|---|
 | ![All games grid](docs/screenshots/all-games-grid.png) | ![All games list](docs/screenshots/all-games-list.png) |
+| **Steam wishlist: prices, sales and sorting** | |
+| ![Wishlist](docs/screenshots/wishlist.png) | |
 | **Game page: achievements, notes, friends** | **Watchlist for games not on Steam** |
 | ![Game page](docs/screenshots/game-detail.png) | ![Watchlist](docs/screenshots/watchlist.png) |
 | **Play order list: private and public notes** | **The read-only page viewers see** |
@@ -30,6 +32,7 @@ Also see the [Privacy page](docs/screenshots/privacy.png) every server gets.
 - **All games tab:** browse your whole library as a **grid of cover art** (title, achievement % and hours under each cover) or as a **list** table, filtered by status and searchable. Your choice of view is remembered in that browser.
 - **Statuses and notes:** mark each game Backlog, Playing, Finished or Dropped, and keep private notes on it.
 - **Game page:** Steam's **Recent reviews** (last 30 days) and **All reviews** ratings, each with the positive/negative split and counts; achievements sorted rarest first; and friends on the same server who also played it.
+- **Steam wishlist:** your Steam wishlist with current prices, sale discounts, release dates and review scores. Sort by your rank, date added, biggest discount, price, release date, review score or name; filter to On sale, Released, Coming soon or Free; and search. Works without an API key.
 - **Watchlist:** track games that aren't in your Steam library (unreleased, other platforms, jam games) with release date, platforms and notes.
 - **Play order lists:** plan the order you'll play games in, like a stream schedule. Pull games from your library or watchlist, drag them into order, and add a planned date, a **private note** only you see and a **public note** for viewers. Tick games off as you play them, and share a read-only link so viewers can see what's up next.
 - **Privacy page and Delete my account:** a public Privacy page explains what's stored, who can see it and how to delete it. Any member can permanently delete their own account and data from Settings. A footer on every page notes that Gamevault isn't affiliated with Valve.
@@ -86,6 +89,7 @@ Edit `.env`:
 | `SECRET_KEY` | Yes | 64 hex characters that encrypt members' saved API keys. Generate with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
 | `OPERATOR_CONTACT` | No | Shown on the Privacy page: how members reach you about their data (an email or Discord handle). Recommended if people outside your household use it |
 | `HOSTED_IN` | No | Shown on the Privacy page: the country your server is in |
+| `STORE_COUNTRY` | No | Which country's Steam store prices the Wishlist shows, as a two-letter code (default `US`) |
 | `ALLOWED_STEAM_IDS` | No | Extra SteamID64s to add as members at startup, comma-separated. Usually you use invite links instead |
 | `PORT` | No | Port to listen on (default `3000`) |
 | `HOST` | No | Address to listen on (default `127.0.0.1`, only reachable through your reverse proxy) |
@@ -162,6 +166,8 @@ npm audit --omit=dev
 sudo systemctl restart gamevault
 ```
 
+**Upgrading to 0.10:** nothing required. There's a new **Wishlist** tab. Optionally set `STORE_COUNTRY` (default `US`) so prices show in your currency.
+
 **Upgrading to 0.9:** members now need their own Steam API key to sync. Anyone who hasn't added one yet will see a prompt on their Dashboard; their existing library stays as it is until they add a key and sync. The Admin page shows who still needs one. Your own syncs keep using `STEAM_API_KEY`.
 
 **Upgrading to 0.8:** nothing required. Optionally set `OPERATOR_CONTACT` and `HOSTED_IN` in `.env` so the Privacy page shows them.
@@ -233,7 +239,7 @@ Every item on this checklist was reviewed for Gamevault. Items marked **tested**
 | Database locked down | The data folder is created owner-only (700, file 600). Every query is scoped to the signed-in user, so one person can't read or change another's data. **Tested** |
 | Parameterized queries | Every SQL statement uses bound parameters, with no string-built SQL |
 | Server-side validation | Every input is checked on the server for type, length and allowed values (statuses, IDs, note and title limits). **Tested** |
-| Rate limiting | A global limit, tighter limits on sign-in, per-user limits on Steam sync and on Load reviews, and a limit on public share links. Calls out to Steam go through one paced server-wide queue that backs off when Steam rate-limits it. **Tested** |
+| Rate limiting | A global limit, tighter limits on sign-in, per-user limits on Steam sync, Load reviews and Wishlist refresh, and a limit on public share links. Calls out to Steam go through one paced server-wide queue that backs off when Steam rate-limits it. **Tested** |
 | CORS restricted | No CORS headers are sent, so browsers won't let other sites call the API |
 | Security headers | Helmet sets CSP, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and more. `X-Powered-By` is removed. **Tested** |
 | HTTPS enforced | HSTS and Secure cookies switch on automatically when `BASE_URL` is `https`. Caddy handles certificates |
@@ -255,6 +261,7 @@ Every item on this checklist was reviewed for Gamevault. Items marked **tested**
 
 - Achievement sync makes one Steam request per played game, so the first sync of a large library can take a minute or two.
 - Your Steam data is only as fresh as your last sync.
+- The Wishlist comes from Steam's public `IWishlistService` and store details from `IStoreBrowseService`, neither of which needs an API key. Steam returns an empty wishlist both when it's empty and when the profile's Game details are private, so Gamevault can't tell those apart and says so on the page. A member's wishlist is re-read at most once an hour (or when they press Refresh, which is rate limited), and prices are cached for 6 hours, shared between members. Prices are for one store country (`STORE_COUNTRY`), so members in other countries see that country's prices.
 - Review ratings come from Steam's public reviews API (`IUserReviewsService`), which needs no API key, so lookups never use up anyone's key. Steam doesn't publish a "Recent reviews" rating through its API, so Gamevault counts the last 30 days of positive and negative reviews itself and labels them with Steam's thresholds; it can occasionally differ slightly from the store page. On a game page, the all-time rating is cached for 14 days and the recent numbers for 6 hours, shared by all members.
 - For the Dashboard chart, ratings load one game per second through a single server-wide queue, so a 600-game library takes about 10 minutes the first time; you can keep using Gamevault meanwhile. If Steam rate-limits the server, the queue waits a minute and retries. Ratings are cached per game for two weeks and shared between members, so a game is only looked up once however many of you own it.
 - Steam's achievement API errors out for some games (delisted titles, broken stats). Sync skips those games and keeps their last known achievement counts, so one bad game never stops a whole sync. If Steam is down for an entire sync, achievement counts simply stay as they were.

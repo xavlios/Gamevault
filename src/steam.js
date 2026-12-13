@@ -59,15 +59,14 @@ export function createSteamApi(apiKey, fetchFn = fetch) {
     return res.json();
   }
 
-  // IUserReviewsService replaced the deprecated store.steampowered.com/appreviews endpoint. It needs no API key,
-  // so none is sent: review lookups never use up anyone's key.
-  async function reviewsCall(input) {
-    const body = { languages: ['all'], num_per_page: 0, ...input };
-    const res = await fetchFn(`${API}/IUserReviewsService/GetAppReviews/v1/?input_json=${encodeURIComponent(JSON.stringify(body))}`,
-      { signal: AbortSignal.timeout(15_000) });
-    if (!res.ok) throw Object.assign(new Error(`Steam reviews returned ${res.status}`), { status: res.status });
+  // Public Steam services that need no API key. None is sent, so these never use up anyone's key.
+  async function keylessCall(path, input) {
+    const res = await fetchFn(`${API}${path}?input_json=${encodeURIComponent(JSON.stringify(input))}`, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw Object.assign(new Error(`Steam ${path} returned ${res.status}`), { status: res.status });
     return (await res.json()).response || {};
   }
+  // IUserReviewsService replaced the deprecated store.steampowered.com/appreviews endpoint.
+  const reviewsCall = (input) => keylessCall('/IUserReviewsService/GetAppReviews/v1/', { languages: ['all'], num_per_page: 0, ...input });
 
   return {
     async summary(steamId) {
@@ -113,6 +112,42 @@ export function createSteamApi(apiKey, fetchFn = fetch) {
       const range = { filter: 1, date_range_start: Math.floor((now - 30 * 86_400_000) / 1000), date_range_end: Math.floor(now / 1000) };
       const [pos, neg] = await Promise.all([reviewsCall({ appid, review_type: 1, ...range }), reviewsCall({ appid, review_type: 2, ...range })]);
       return { positive: pos.total_matching || 0, negative: neg.total_matching || 0 };
+    },
+
+    // A member's Steam wishlist: [{ appid, priority, date_added }]. Empty when it's empty or the profile is private.
+    async wishlist(steamId) {
+      const r = await keylessCall('/IWishlistService/GetWishlist/v1/', { steamid: steamId });
+      return (r.items || []).map((i) => ({ appid: i.appid, priority: i.priority ?? null, date_added: i.date_added ?? null }));
+    },
+
+    // Store details for up to 100 games: name, price and discount, release date and review score.
+    async storeItems(appids, countryCode) {
+      const r = await keylessCall('/IStoreBrowseService/GetItems/v1/', {
+        ids: appids.map((appid) => ({ appid })),
+        context: { language: 'english', country_code: countryCode, steam_realm: 1 },
+        data_request: { include_basic_info: true, include_release: true, include_reviews: true }
+      });
+      const cents = (v) => (v == null || v === '' ? null : Number(v));
+      return (r.store_items || []).filter((s) => s.appid).map((s) => {
+        const p = s.best_purchase_option || {};
+        const rev = s.reviews?.summary_filtered || {};
+        return {
+          appid: s.appid,
+          name: typeof s.name === 'string' ? s.name : null,
+          is_free: s.is_free ? 1 : 0,
+          coming_soon: s.release?.is_coming_soon ? 1 : 0,
+          release_date: s.release?.steam_release_date || null,
+          release_display: typeof s.release?.coming_soon_display === 'string' ? s.release.coming_soon_display : null,
+          price_cents: cents(p.final_price_in_cents),
+          original_cents: cents(p.original_price_in_cents) ?? cents(p.final_price_in_cents),
+          discount_pct: p.discount_pct || 0,
+          price_text: typeof p.formatted_final_price === 'string' ? p.formatted_final_price : null,
+          original_text: typeof p.formatted_original_price === 'string' ? p.formatted_original_price : null,
+          review_label: typeof rev.review_score_label === 'string' ? rev.review_score_label : null,
+          review_pct: rev.percent_positive ?? null,
+          review_count: rev.review_count ?? null
+        };
+      });
     },
 
     async globalPercentages(appid) {

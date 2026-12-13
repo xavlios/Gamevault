@@ -33,6 +33,10 @@ export function loadConfig(env = process.env) {
   if (operatorContact.length > 200) errors.push('OPERATOR_CONTACT must be 200 characters or fewer');
   if (hostedIn.length > 100) errors.push('HOSTED_IN must be 100 characters or fewer');
 
+  // Which country's Steam store prices the Wishlist shows (two-letter code).
+  const storeCountry = (env.STORE_COUNTRY || 'US').trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(storeCountry)) errors.push('STORE_COUNTRY must be a two-letter country code, e.g. US, GB, CA');
+
   const port = Number(env.PORT || 3000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) errors.push('PORT must be a number between 1 and 65535');
 
@@ -53,6 +57,7 @@ export function loadConfig(env = process.env) {
     // Production unless explicitly set to development; works on Windows without shell env syntax.
     production: env.NODE_ENV !== 'development',
     operatorContact,
+    storeCountry,
     hostedIn
   };
 }

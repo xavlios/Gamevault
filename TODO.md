@@ -8,9 +8,11 @@ What's planned, roughly in priority order. Tick items off as they ship.
 - [x] 0.7: Sync loads review ratings for the whole library in the background (no per-sync cap), with progress and a Load reviews button on the chart
 
 ## Wishlist deals
-- [ ] Import each member's Steam wishlist on sync
-- [ ] Current price and discount for wishlist and watchlist games (IsThereAnyDeal API)
-- [ ] Filters: on sale, historical low, minimum discount, maximum price, hide games already owned
+- [x] 0.10: Wishlist tab with each member's Steam wishlist, current price and discount, release date and reviews
+- [x] 0.10: Sort by rank, date added, discount, price, release date, review score, name; filter On sale / Released / Coming soon / Free; search
+- [ ] Historical low prices and prices from other stores (IsThereAnyDeal API)
+- [ ] Prices for watchlist games
+- [ ] Per-member store country, so friends abroad see their own prices
 - [ ] Optional sale alerts for games on your wishlist
 
 ## Time to beat

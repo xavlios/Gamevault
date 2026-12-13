@@ -45,7 +45,7 @@ function httpError(status, message) {
 // if a member hasn't added a key yet. serverSteam is used only for the one profile lookup at sign-in and for review
 // ratings, which send no API key at all.
 // checkKey(key, steamId) resolves true if Steam accepts the key.
-export function createApp({ config, db, steamFor, serverSteam, syncFn, checkKey, reviewQueue, verifyLogin = verifyAssertion }) {
+export function createApp({ config, db, steamFor, serverSteam, syncFn, checkKey, reviewQueue, wishlist, verifyLogin = verifyAssertion }) {
   const app = express();
   app.set('trust proxy', config.trustProxy);
   app.disable('x-powered-by');
@@ -97,6 +97,8 @@ export function createApp({ config, db, steamFor, serverSteam, syncFn, checkKey,
   app.use(rateLimit({ windowMs: 15 * 60_000, limit: 600, standardHeaders: 'draft-8', legacyHeaders: false, handler: limitHandler }));
   const authLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false, handler: limitHandler });
   const reviewsLimiter = rateLimit({ windowMs: 10 * 60_000, limit: 5, standardHeaders: 'draft-8', legacyHeaders: false, handler: limitHandler,
+    keyGenerator: (req) => req.user?.steam_id || ipKeyGenerator(req.ip, 56) });
+  const wishlistLimiter = rateLimit({ windowMs: 10 * 60_000, limit: 6, standardHeaders: 'draft-8', legacyHeaders: false, handler: limitHandler,
     keyGenerator: (req) => req.user?.steam_id || ipKeyGenerator(req.ip, 56) });
   const shareLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 120, standardHeaders: 'draft-8', legacyHeaders: false, handler: limitHandler });
   const syncLimiter = rateLimit({
@@ -220,6 +222,14 @@ export function createApp({ config, db, steamFor, serverSteam, syncFn, checkKey,
       needsKey: !steamFor(u.steam_id),
       reviews: reviewQueue.status(u.steam_id)
     });
+  });
+
+  // The member's Steam wishlist with prices, sales, release dates and reviews. ?refresh=1 re-reads it now (rate limited).
+  api.get('/wishlist', async (req, res, next) => {
+    if (req.query.refresh === '1') return wishlistLimiter(req, res, next);
+    res.json(await wishlist.get(req.user.steam_id));
+  }, async (req, res) => {
+    res.json(await wishlist.get(req.user.steam_id, { force: true }));
   });
 
   // Load Steam review ratings for every game still missing one (or out of date). Runs in the background.

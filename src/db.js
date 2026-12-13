@@ -58,6 +58,31 @@ export function openDb(path) {
       review_desc  TEXT,
       checked_at   INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS wishlist_items (
+      steam_id     TEXT NOT NULL REFERENCES users(steam_id) ON DELETE CASCADE,
+      appid        INTEGER NOT NULL,
+      priority     INTEGER,
+      date_added   INTEGER,
+      PRIMARY KEY (steam_id, appid)
+    );
+    -- Store details shared by every member (prices are for STORE_COUNTRY).
+    CREATE TABLE IF NOT EXISTS store_items (
+      appid           INTEGER PRIMARY KEY,
+      name            TEXT,
+      is_free         INTEGER NOT NULL DEFAULT 0,
+      coming_soon     INTEGER NOT NULL DEFAULT 0,
+      release_date    INTEGER,
+      release_display TEXT,
+      price_cents     INTEGER,
+      original_cents  INTEGER,
+      discount_pct    INTEGER NOT NULL DEFAULT 0,
+      price_text      TEXT,
+      original_text   TEXT,
+      review_label    TEXT,
+      review_pct      INTEGER,
+      review_count    INTEGER,
+      checked_at      INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS lists (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,
       steam_id     TEXT NOT NULL REFERENCES users(steam_id) ON DELETE CASCADE,
@@ -94,6 +119,10 @@ export function openDb(path) {
   const reviewCols = new Set(db.prepare('PRAGMA table_info(app_reviews)').all().map((c) => c.name));
   for (const col of ['total_positive', 'total_negative', 'recent_positive', 'recent_negative', 'recent_checked_at']) {
     if (!reviewCols.has(col)) db.exec(`ALTER TABLE app_reviews ADD COLUMN ${col} INTEGER`);
+  }
+  // Added in 0.10: when each member's Steam wishlist was last fetched.
+  if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'wishlist_checked_at')) {
+    db.exec('ALTER TABLE users ADD COLUMN wishlist_checked_at INTEGER');
   }
   // Added in 0.2: a user's own Steam API key, encrypted (see secrets.js).
   if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'api_key_enc')) {
