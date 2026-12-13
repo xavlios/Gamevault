@@ -1,4 +1,5 @@
 // Gamevault front end. All user and Steam data goes into the page as text nodes, never as HTML.
+import { randomPick } from './next.js';
 const view = document.getElementById('view');
 const nav = document.querySelector('.nav');
 let me = null;
@@ -117,7 +118,7 @@ async function libraryScreen() {
       stat('Total playtime', hours(total), `${hours(recentMin)} in the last 2 weeks`),
       stat('Achievements', achAll ? `${Math.round((achDone / achAll) * 100)}%` : '\u2014', `${achDone} of ${achAll} unlocked`),
       stat('Backlog', games.filter((g) => g.status === 'Backlog').length)),
-    games.length > 0 && h('div', { class: 'grid', style: '--min:340px' }, statusDonut(games), reviewDonut(games)),
+    games.length > 0 && h('div', { class: 'grid dash-cards' }, statusDonut(games), reviewDonut(games), playNextPanel(games)),
     recent.length && h('section', {},
       h('h2', { style: 'font-size:20px;margin-bottom:14px' }, 'Continue playing'),
       h('div', { class: 'grid', style: '--min:260px' }, recent.map(gameCard))),
@@ -351,6 +352,53 @@ function reviewsPanel(reviews) {
     h('div', { class: 'grid', style: '--min:300px;gap:24px' },
       reviewRow('Recent reviews', 'Last 30 days', reviews.recent),
       reviewRow('All reviews', 'All time', reviews.all)));
+}
+
+// Dashboard: a random game to play next from your Backlog and Playing games, then your chosen play list.
+function pickDetail(g) {
+  const t = g.ttb?.main_min ?? g.ttb?.extra_min;
+  return [g.status, g.playtime_forever ? `${hours(g.playtime_forever)} played` : 'Not started', t ? `${hours(t)} to beat` : null, g.review_desc].filter(Boolean).join(' \u00b7 ');
+}
+
+function playNextPanel(games) {
+  const random = h('div', { role: 'status' });
+  let last = null;
+  const roll = () => {
+    const g = randomPick(games, last);
+    last = g?.appid ?? null;
+    random.replaceChildren(g
+      ? h('div', { class: 'next-pick' }, h('a', { class: 'next-name', href: `#/game/${g.appid}` }, g.name), h('span', { class: 'sub' }, pickDetail(g)))
+      : h('p', { class: 'sub', style: 'margin:0' }, 'Mark some games as Backlog or Playing to get a pick.'));
+  };
+  roll();
+  return h('section', { class: 'panel donut-panel' },
+    h('div', { class: 'row' }, h('h2', { class: 'donut-title' }, 'Play next'),
+      last != null && h('button', { class: 'link', type: 'button', onClick: roll }, 'Pick again')),
+    random,
+    playListPart());
+}
+
+// Bottom of the Play next card: the next unfinished games on the list you ticked "Show on Dashboard" for.
+function playListPart() {
+  const part = h('div', { class: 'next-lists' }, h('p', { class: 'sub', style: 'margin:0' }, 'Loading your play list\u2026'));
+  const note = (...text) => part.replaceChildren(h('h3', { class: 'donut-title' }, 'From your play list'), h('p', { class: 'sub', style: 'margin:0' }, ...text));
+  (async () => {
+    const chosen = (await api('/lists')).find((l) => l.on_dashboard);
+    if (!chosen) return note('Tick \u201cShow on Dashboard\u201d on one of your ', h('a', { href: '#/lists' }, 'play lists'), ' to see its next games here.');
+    const list = await api(`/lists/${chosen.id}`);
+    const next = list.items.map((i, n) => ({ ...i, n: n + 1 })).filter((i) => !i.done).slice(0, 3);
+    const done = list.items.filter((i) => i.done).length;
+    part.replaceChildren(
+      h('div', { class: 'row', style: 'gap:8px' }, h('h3', { class: 'donut-title' }, 'From your play list'), h('a', { href: `#/list/${list.id}`, style: 'font-size:12px' }, 'Open list')),
+      h('div', { class: 'next-list-name' }, list.name, h('span', { class: 'sub', style: 'font-weight:400' }, ` \u00b7 ${done} of ${list.items.length} done`)),
+      next.length
+        ? h('ol', { class: 'next-list' }, next.map((i) => h('li', { class: 'next-row' },
+            h('span', { class: 'next-kind', title: `Number ${i.n} on the list` }, `#${i.n}`),
+            h('a', { class: 'next-name', href: i.appid ? `#/game/${i.appid}` : `#/list/${list.id}` }, i.title),
+            h('span', { class: 'sub' }, [i.planned_date && `Planned ${i.planned_date}`, i.private_note || i.public_note].filter(Boolean).join(' \u00b7 ') || '\u00a0'))))
+        : h('p', { class: 'sub', style: 'margin:0' }, list.items.length ? 'Everything on this list is done.' : 'This list is empty.'));
+  })().catch((err) => note(err.message));
+  return part;
 }
 
 function statusDonut(games) {
@@ -840,12 +888,19 @@ async function listsScreen() {
     form,
     h('section', {},
       h('h2', { style: 'font-size:20px;margin-bottom:14px' }, `Your lists \u00b7 ${lists.length}`),
-      lists.length ? h('div', { class: 'grid', style: '--min:280px' }, lists.map((l) => h('a', { class: 'card', href: `#/list/${l.id}` },
-        h('div', { class: 'body' },
+      lists.length ? h('div', { class: 'grid', style: '--min:280px' }, lists.map((l) => h('div', { class: 'card' },
+        h('a', { class: 'body list-link', href: `#/list/${l.id}` },
           h('div', { class: 'row' }, h('h3', { style: 'font-size:17px' }, l.name), l.shared && h('span', { class: 'status s-Finished' }, 'Shared')),
           l.description && h('div', { class: 'sub' }, l.description),
           h('div', { style: 'color:var(--soft)' }, `${l.done} of ${l.total} played`),
-          progress(l.done, l.total)))))
+          progress(l.done, l.total)),
+        h('label', { class: 'dash-check' },
+          h('input', { type: 'checkbox', checked: l.on_dashboard, onChange: async (e) => {
+            // Only one list shows on the Dashboard: ticking this one unticks the others.
+            try { await api(`/lists/${l.id}`, { method: 'PATCH', body: { on_dashboard: e.target.checked } }); route(); }
+            catch (ex) { e.target.checked = !e.target.checked; err.textContent = ex.message; err.hidden = false; }
+          } }),
+          'Show on Dashboard'))))
         : h('p', { class: 'empty' }, 'No lists yet.')));
 }
 

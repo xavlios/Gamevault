@@ -152,6 +152,10 @@ export function openDb(path) {
   if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'wishlist_checked_at')) {
     db.exec('ALTER TABLE users ADD COLUMN wishlist_checked_at INTEGER');
   }
+  // Added in 0.12: the one play list shown on the member's Dashboard.
+  if (!db.prepare('PRAGMA table_info(lists)').all().some((c) => c.name === 'on_dashboard')) {
+    db.exec('ALTER TABLE lists ADD COLUMN on_dashboard INTEGER NOT NULL DEFAULT 0');
+  }
   // Added in 0.2: a user's own Steam API key, encrypted (see secrets.js).
   if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'api_key_enc')) {
     db.exec('ALTER TABLE users ADD COLUMN api_key_enc TEXT');

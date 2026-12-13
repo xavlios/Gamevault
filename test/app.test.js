@@ -306,6 +306,20 @@ test('play order lists: create, add from library and watchlist, notes, order, ow
   assert.equal((await (await req('/api/lists', { cookie: friends })).json()).length, 0);
 });
 
+test('play lists: only one list is shown on the Dashboard, and only your own', async () => {
+  const one = (await (await req('/api/lists', { cookie: mine, method: 'POST', body: { name: 'Dash one' } })).json()).id;
+  const two = (await (await req('/api/lists', { cookie: mine, method: 'POST', body: { name: 'Dash two' } })).json()).id;
+  const shown = async () => (await (await req('/api/lists', { cookie: mine })).json()).filter((l) => l.on_dashboard).map((l) => l.id);
+  assert.equal((await req(`/api/lists/${one}`, { cookie: mine, method: 'PATCH', body: { on_dashboard: true } })).status, 200);
+  assert.deepEqual(await shown(), [one]);
+  await req(`/api/lists/${two}`, { cookie: mine, method: 'PATCH', body: { on_dashboard: true } });
+  assert.deepEqual(await shown(), [two]); // ticking one unticks the other
+  assert.equal((await req(`/api/lists/${two}`, { cookie: mine, method: 'PATCH', body: { on_dashboard: 'yes' } })).status, 400);
+  assert.equal((await req(`/api/lists/${two}`, { cookie: friends, method: 'PATCH', body: { on_dashboard: true } })).status, 404);
+  await req(`/api/lists/${two}`, { cookie: mine, method: 'PATCH', body: { on_dashboard: false } });
+  assert.deepEqual(await shown(), []);
+});
+
 test('shared list link: public, read-only, never shows private notes or SteamIDs', async () => {
   db.prepare("UPDATE users SET name = 'Parker' WHERE steam_id = ?").run(ME); // test users are otherwise named after their SteamID
   const { id } = await (await req('/api/lists', { cookie: mine, method: 'POST', body: { name: 'Public one' } })).json();

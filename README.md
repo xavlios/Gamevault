@@ -30,14 +30,14 @@ Also see the [Privacy page](docs/screenshots/privacy.png) every server gets.
 
 - **Sign in through Steam** (OpenID). Gamevault never sees anyone's Steam password.
 - **Library sync:** owned games, total and last-2-weeks playtime and achievement counts. After each sync, Steam review ratings for your whole library load in the background, with live progress on the Review sentiment chart. A **Load reviews** button on the chart picks up any that are still missing.
-- **Dashboard:** stat tiles, a **Status breakdown** donut (how many games are Backlog, Playing, Finished or Dropped) and a **Review sentiment** donut (how your games are rated on Steam, from Overwhelmingly Positive to Negative, with the share that are positive), plus your recently played games.
+- **Dashboard:** stat tiles, a **Status breakdown** donut (how many games are Backlog, Playing, Finished or Dropped) and a **Review sentiment** donut (how your games are rated on Steam, from Overwhelmingly Positive to Negative, with the share that are positive), a **Play next** card (a random Backlog or Playing game, with **Pick again** to reroll, and below it the next unfinished games on the play list you tick **Show on Dashboard** for), and your recently played games.
 - **All games tab:** browse your whole library as a **grid of cover art** (title, achievement % and hours under each cover) or as a **list** table, filtered by status and length (short, medium, long, under 5 h left), sorted by recently played, name, playtime, shortest or longest to beat, or least time left, and searchable. Your view and sort are remembered in that browser.
 - **Statuses and notes:** mark each game Backlog, Playing, Finished or Dropped, and keep private notes on it.
 - **Time to beat:** Main story, Main + extras and Completionist times from IGDB on every game page, with bars showing your playtime against each, a **Time left** estimate, and **Main story** and **Time left** columns in All games. Set your own times for any game (only you see them). Needs a free Twitch developer app; see step 4b.
 - **Game page:** Steam's **Recent reviews** (last 30 days) and **All reviews** ratings, each with the positive/negative split and counts; achievements sorted rarest first; and friends on the same server who also played it.
 - **Steam wishlist:** your Steam wishlist with current prices, sale discounts, release dates and review scores. Sort by your rank, date added, biggest discount, price, release date, review score or name; filter to On sale, Released, Coming soon or Free; and search. Works without an API key.
 - **Watchlist:** track games that aren't in your Steam library (unreleased, other platforms, jam games) with release date, platforms and notes.
-- **Play order lists:** plan the order you'll play games in, like a stream schedule. Pull games from your library or watchlist, drag them into order, and add a planned date, a **private note** only you see and a **public note** for viewers. Tick games off as you play them, and share a read-only link so viewers can see what's up next.
+- **Play order lists:** plan the order you'll play games in, like a stream schedule. Pull games from your library or watchlist, drag them into order, and add a planned date, a **private note** only you see and a **public note** for viewers. Tick games off as you play them, and share a read-only link so viewers can see what's up next. Tick **Show on Dashboard** on one list to see its next games on your Dashboard.
 - **Privacy page and Delete my account:** a public Privacy page explains what's stored, who can see it and how to delete it. Any member can permanently delete their own account and data from Settings. A footer on every page notes that Gamevault isn't affiliated with Valve.
 - **Invite links:** the owner sends friends one-time links that expire after 7 days. No config edits or restarts.
 - **Admin page:** the owner can add or remove people at any time. Removing someone signs them out immediately.
@@ -191,6 +191,8 @@ npm ci
 npm audit --omit=dev
 sudo systemctl restart gamevault
 ```
+
+**Upgrading to 0.12:** nothing to change. The Dashboard has a new Play next card. Tick **Show on Dashboard** on one of your play lists to see its next games there. The database adds its new column on start.
 
 **Upgrading to 0.11.1:** nothing to change. All games can now be sorted and filtered by time to beat and time left.
 

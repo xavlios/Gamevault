@@ -28,11 +28,11 @@ export function registerLists({ app, api, db, config, text, httpError, log, shar
   };
 
   api.get('/lists', (req, res) => {
-    res.json(db.prepare(`SELECT l.id, l.name, l.description, l.share_token IS NOT NULL AS shared, l.created_at,
+    res.json(db.prepare(`SELECT l.id, l.name, l.description, l.share_token IS NOT NULL AS shared, l.on_dashboard, l.created_at,
         COUNT(i.id) AS total, COALESCE(SUM(i.done), 0) AS done
       FROM lists l LEFT JOIN list_items i ON i.list_id = l.id
       WHERE l.steam_id = ? GROUP BY l.id ORDER BY l.created_at DESC`).all(req.user.steam_id)
-      .map((l) => ({ ...l, shared: !!l.shared })));
+      .map((l) => ({ ...l, shared: !!l.shared, on_dashboard: !!l.on_dashboard })));
   });
 
   api.post('/lists', (req, res) => {
@@ -56,8 +56,15 @@ export function registerLists({ app, api, db, config, text, httpError, log, shar
     const name = text(req.body.name, 'Name', 100);
     if (name === '') throw httpError(400, 'Name is required');
     const description = text(req.body.description, 'Description', 500);
-    db.prepare('UPDATE lists SET name = COALESCE(?, name), description = COALESCE(?, description) WHERE id = ?')
-      .run(name ?? null, description ?? null, list.id);
+    const onDashboard = req.body.on_dashboard;
+    if (onDashboard !== undefined && typeof onDashboard !== 'boolean') throw httpError(400, 'on_dashboard must be true or false');
+    db.transaction(() => {
+      db.prepare('UPDATE lists SET name = COALESCE(?, name), description = COALESCE(?, description) WHERE id = ?')
+        .run(name ?? null, description ?? null, list.id);
+      // Only one list is shown on the Dashboard, so ticking one unticks the others.
+      if (onDashboard === true) db.prepare('UPDATE lists SET on_dashboard = (id = ?) WHERE steam_id = ?').run(list.id, req.user.steam_id);
+      if (onDashboard === false) db.prepare('UPDATE lists SET on_dashboard = 0 WHERE id = ?').run(list.id);
+    })();
     res.json({ ok: true });
   });
 

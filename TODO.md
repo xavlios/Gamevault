@@ -23,8 +23,10 @@ What's planned, roughly in priority order. Tick items off as they ship.
 
 ## What should I play next
 - [ ] Suggestions panel: Next Up, Quick Wins (short HLTB), Return To (started, not played recently), Almost Done (high achievement %)
+- [x] Play next card on the Dashboard: one random pick plus the next games from the play list ticked "Show on Dashboard" (0.12)
 - [ ] Optional priority score to rank the backlog
-- [ ] "Pick for me" random button that respects your filters
+- [x] "Pick for me" random pick (0.12, from Backlog and Playing)
+- [ ] Let "Pick for me" use your All games filters (length, status)
 
 ## More statuses and organization
 - [x] 0.4: All games on its own tab, with a Grid (cover art) / List (table) view switch
