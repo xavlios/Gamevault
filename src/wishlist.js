@@ -1,6 +1,6 @@
 // A member's Steam wishlist, with store details (price, sale, release date, reviews) cached per game.
 // Both Steam calls are keyless, so the wishlist works for members who haven't added an API key.
-import { saveArt } from './art.js';
+import { saveArt, refreshArt } from './art.js';
 
 const WISHLIST_TTL = 60 * 60_000; // re-read a member's wishlist at most hourly unless they press Refresh
 const STORE_TTL = 6 * 3_600_000; // prices and sales change, so store details are refreshed every 6 hours
@@ -19,7 +19,7 @@ export function createWishlist(db, steam, { country = 'US' } = {}) {
       original_text = excluded.original_text, review_label = excluded.review_label, review_pct = excluded.review_pct,
       review_count = excluded.review_count, checked_at = excluded.checked_at`);
 
-  async function refresh(steamId, now = Date.now()) {
+  async function refresh(steamId, now = Date.now(), force = false) {
     const items = await steam.wishlist(steamId);
     db.transaction(() => {
       db.prepare('DELETE FROM wishlist_items WHERE steam_id = ?').run(steamId);
@@ -35,6 +35,9 @@ export function createWishlist(db, steam, { country = 'US' } = {}) {
       db.transaction(() => { for (const d of details) saveItem.run({ ...d, checked_at: now }); })();
       saveArt(db, details, now);
     }
+    // Art for wishlist games whose prices were still fresh, so weren't re-fetched above. A failure here
+    // never loses the wishlist itself.
+    try { await refreshArt(db, steam, items.map((i) => i.appid), { now, retryNoArt: force }); } catch {}
   }
 
   return {
@@ -44,7 +47,7 @@ export function createWishlist(db, steam, { country = 'US' } = {}) {
       const checked = db.prepare('SELECT wishlist_checked_at FROM users WHERE steam_id = ?').get(steamId)?.wishlist_checked_at;
       let error = null;
       if (force || !checked || checked < now - WISHLIST_TTL) {
-        if (!inFlight.has(steamId)) inFlight.set(steamId, refresh(steamId, now).finally(() => inFlight.delete(steamId)));
+        if (!inFlight.has(steamId)) inFlight.set(steamId, refresh(steamId, now, force).finally(() => inFlight.delete(steamId)));
         try { await inFlight.get(steamId); } catch { error = 'Couldn’t reach Steam just now, so this is your last saved wishlist.'; }
       }
       const items = db.prepare(`SELECT w.appid, w.priority, w.date_added, s.name, s.is_free, s.coming_soon, s.release_date, s.release_display,

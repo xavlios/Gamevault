@@ -65,6 +65,7 @@ Later:
 - [ ] Release-date alerts for watchlist games
 
 ## Fixed
+- [x] 0.10.3: Wishlist covers could stay blank after Refresh, because art was only saved while prices were re-fetched; the Wishlist now looks up missing art on every refresh
 - [x] 0.10.2: some newer games' covers were still blank (the hash can be in the image's filename too); missing art is now looked up automatically and retried daily
 - [x] 0.10.1: covers for newer games didn't load, because Steam moved their art to hashed paths; Gamevault now looks up each game's real image paths
 - [x] 0.3.1: a Steam error on one game's achievements no longer fails the whole sync (that game is skipped and keeps its old counts)

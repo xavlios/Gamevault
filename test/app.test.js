@@ -777,3 +777,48 @@ test('opening the library looks up missing art (keyless), at most every 10 minut
   const again = await (await req('/api/games', { cookie: s })).json();
   assert.equal(again.find((g) => g.appid === 777).header_path, null, 'throttled: no second lookup within 10 minutes');
 });
+
+test('wishlist refresh fills in missing art even when prices are still fresh, and Refresh retries "no art" games', async () => {
+  const wdb = openDb(':memory:');
+  wdb.prepare("INSERT INTO users (steam_id, name) VALUES (?, 'x')").run(ME);
+  let artFor = () => null;
+  const artCalls = [];
+  const steam = {
+    wishlist: async () => [{ appid: 1, priority: 0, date_added: 1 }, { appid: 2, priority: 1, date_added: 2 }],
+    storeItems: async (ids) => ids.map((appid) => ({ appid, name: `G${appid}`, is_free: 0, coming_soon: 0, release_date: null, release_display: null,
+      price_cents: 100, original_cents: 100, discount_pct: 0, price_text: '$1.00', original_text: null, review_label: null, review_pct: null, review_count: null,
+      header_path: null, capsule_path: null })),
+    appArt: async (ids) => { artCalls.push([...ids]); return ids.map((appid) => ({ appid, header_path: artFor(appid), capsule_path: null })); }
+  };
+  const w = createWishlist(wdb, steam);
+  const t0 = Date.parse('2026-12-13T12:00:00Z');
+  await w.get(ME, { now: t0 }); // store details had no art; lookup finds none yet either
+  artCalls.length = 0;
+
+  // Steam now has art. Prices are still fresh (under 6 h), so only the art lookup can fill it in.
+  artFor = (appid) => `steam/apps/${appid}/header.jpg`;
+  const plain = await w.get(ME, { force: false, now: t0 + 2 * 3_600_000 });
+  assert.deepEqual(artCalls, [], 'automatic re-read waits a day before asking about no-art games again');
+  assert.equal(plain.items[0].header_path, null);
+
+  const refreshed = await w.get(ME, { force: true, now: t0 + 2 * 3_600_000 + 1 });
+  assert.deepEqual(artCalls, [[1, 2]], 'Refresh asks again');
+  assert.deepEqual(refreshed.items.map((i) => i.header_path).sort(), ['steam/apps/1/header.jpg', 'steam/apps/2/header.jpg']);
+});
+
+test('wishlist games whose art was cleared get it back on the next refresh', async () => {
+  const wdb = openDb(':memory:');
+  wdb.prepare("INSERT INTO users (steam_id, name) VALUES (?, 'x')").run(ME);
+  const steam = {
+    wishlist: async () => [{ appid: 5, priority: 0, date_added: 1 }],
+    storeItems: async (ids) => ids.map((appid) => ({ appid, name: 'G', is_free: 0, coming_soon: 0, release_date: null, release_display: null, price_cents: 1,
+      original_cents: 1, discount_pct: 0, price_text: '$0.01', original_text: null, review_label: null, review_pct: null, review_count: null, header_path: 'steam/apps/5/header.jpg', capsule_path: null })),
+    appArt: async (ids) => ids.map((appid) => ({ appid, header_path: `steam/apps/${appid}/${'d'.repeat(40)}/header.jpg`, capsule_path: null }))
+  };
+  const w = createWishlist(wdb, steam);
+  const t0 = Date.parse('2026-12-13T12:00:00Z');
+  await w.get(ME, { now: t0 });
+  wdb.prepare('DELETE FROM app_art').run(); // like the 0.10.2 cleanup
+  const r = await w.get(ME, { force: true, now: t0 + 60_000 });
+  assert.equal(r.items[0].header_path, `steam/apps/5/${'d'.repeat(40)}/header.jpg`);
+});
