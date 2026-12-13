@@ -418,7 +418,68 @@ async function settingsScreen() {
         catch (err) { msg.textContent = err.message; }
       } }, 'Remove my key')),
     msg);
-  show(h('div', {}, h('h1', {}, 'Settings')), form);
+  show(h('div', {}, h('h1', {}, 'Settings')), form, deleteAccountPanel());
+}
+
+function deleteAccountPanel() {
+  if (me.isOwner) {
+    return h('section', { class: 'panel', style: 'max-width:640px' },
+      h('h2', { style: 'font-size:18px;margin-bottom:8px' }, 'Delete account'),
+      h('p', { class: 'sub', style: 'margin:0' }, 'You\u2019re the owner, so your account can\u2019t be deleted from here. To hand the server over, change OWNER_STEAM_ID in .env and restart.'));
+  }
+  const confirmInput = h('input', { class: 'input', id: 'delete-confirm', autocomplete: 'off', placeholder: 'DELETE' });
+  const msg = h('p', { class: 'sub', role: 'status' });
+  const btn = h('button', { class: 'btn', type: 'submit', style: 'background:#C24141;color:#fff' }, 'Delete my account');
+  return h('form', { class: 'panel danger', style: 'display:flex;flex-direction:column;gap:12px;max-width:640px', onSubmit: async (e) => {
+    e.preventDefault();
+    if (confirmInput.value !== 'DELETE') { msg.textContent = 'Type DELETE in capitals to confirm.'; return; }
+    btn.disabled = true;
+    try {
+      await api('/me', { method: 'DELETE', body: { confirm: 'DELETE' } });
+      me = null;
+      location.hash = '';
+      render();
+    } catch (err) { msg.textContent = err.message; btn.disabled = false; }
+  } },
+    h('h2', { style: 'font-size:18px' }, 'Delete my account'),
+    h('p', { style: 'margin:0;color:var(--soft)' }, 'This permanently deletes your synced library, statuses, notes, watchlist, play lists (and their share links) and your saved API key, and signs you out everywhere. You\u2019ll need a new invite to come back. This cannot be undone.'),
+    h('label', { class: 'field', for: 'delete-confirm' }, 'Type DELETE to confirm', confirmInput),
+    h('div', {}, btn), msg);
+}
+
+// Public privacy page: what Gamevault stores, who sees it, and how to delete it. Works signed out.
+async function privacyScreen() {
+  const info = await fetch('/api/site-info').then((r) => r.json()).catch(() => ({}));
+  const li = (...items) => h('ul', {}, items.map((t) => h('li', {}, t)));
+  show(h('article', { class: 'prose' },
+    !me && h('div', { class: 'brand', style: 'padding:0' }, 'Game', h('span', {}, 'vault')),
+    h('h1', {}, 'Privacy'),
+    h('p', {}, `This Gamevault server is run privately${info.owner ? ` by ${info.owner}` : ''} for invited members. It is not run by, affiliated with, or endorsed by Valve or Steam.`),
+    h('h2', {}, 'What is stored'),
+    li('Your SteamID, Steam display name and avatar link, from your public Steam profile.',
+      'Your Steam library: games owned, playtime, last played dates and achievement counts. Gamevault only fetches it when you sign in, press Sync or open a game\u2019s page.',
+      'What you add: game statuses, notes, watchlist entries and play lists.',
+      'Your own Steam API key, if you add one in Settings. It is encrypted and never shown again.',
+      'Sign-in sessions, stored only as one-way hashes.',
+      'Steam review ratings for games. These are about games, not people.',
+      'Security logs (sign-in attempts, blocked requests, rate limits), which can include your IP address and SteamID.'),
+    h('p', {}, 'Your Steam password never reaches Gamevault: you sign in on Steam\u2019s own site.'),
+    h('h2', {}, 'Who can see it'),
+    li('Your statuses, private notes, watchlist and play lists are visible only to you.',
+      'Other members can see your display name and, on a game\u2019s page, your playtime and achievement count for that game if you\u2019ve played it.',
+      'The server owner can see the member list, whether you saved your own API key (never the key itself), and the security logs. Because they run the server, they could technically access anything stored on it.',
+      'If you share a play list, anyone with its link can see that list\u2019s games, order, dates, public notes and progress. Never your private notes. You can turn sharing off at any time.'),
+    h('h2', {}, 'Other services'),
+    li('Gamevault calls the Steam Web API to read your library, achievements and review ratings.',
+      'Your browser loads game cover images and avatars from Steam\u2019s image servers, and fonts from Google Fonts. Those services see your IP address when they do.'),
+    h('p', {}, 'Gamevault uses a single sign-in cookie and stores your All games view choice in your browser. There are no ads, analytics or tracking.'),
+    h('h2', {}, 'Where it is stored'),
+    h('p', {}, info.hostedIn ? `On the owner\u2019s server in ${info.hostedIn}.` : 'On the owner\u2019s own server. Ask them where it is located.'),
+    h('h2', {}, 'Deleting your data'),
+    h('p', {}, 'You can delete your account and everything stored about you at any time in Settings, under Delete my account. Security logs are kept by the server owner and are not part of that.'),
+    h('h2', {}, 'Contact'),
+    h('p', {}, info.operatorContact ? `Questions about your data: ${info.operatorContact}` : 'Questions about your data: contact the person who invited you or the server owner.'),
+    !me && h('p', {}, h('a', { href: '#/' }, '\u2190 Back to sign in'))));
 }
 
 async function adminScreen() {
@@ -665,6 +726,7 @@ async function pollSync() {
 async function route() {
   const [, name, arg] = (location.hash || '#/dashboard').split('/');
   if (name === 'share' && arg) return shareScreen(arg).catch(() => show(h('p', { class: 'notice' }, 'Could not load this list.')));
+  if (name === 'privacy') { nav.hidden = !me; return privacyScreen(); }
   nav.hidden = !me;
   if (!me) return loginScreen();
   nav.querySelectorAll('[data-route]').forEach((a) => a.toggleAttribute('aria-current', false));

@@ -237,6 +237,25 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, reviewQueue,
     res.json({ ok: true });
   });
 
+  // Delete my account: everything stored about this member, and their membership. The owner can't delete
+  // themselves (the server would have no admin). Body must be {"confirm":"DELETE"} so it can't happen by accident.
+  api.delete('/me', (req, res) => {
+    const steamId = req.user.steam_id;
+    if (steamId === config.ownerSteamId) throw httpError(400, 'The owner can\'t delete their account. Change OWNER_STEAM_ID first.');
+    if (req.body?.confirm !== 'DELETE') throw httpError(400, 'Type DELETE to confirm');
+    db.transaction(() => {
+      // Users cascade to sessions, games, watchlist and play lists. Used invites are deleted, not cleared,
+      // because clearing used_by would make the link usable again.
+      db.prepare('DELETE FROM invites WHERE used_by = ?').run(steamId);
+      db.prepare('DELETE FROM members WHERE steam_id = ?').run(steamId);
+      db.prepare('DELETE FROM users WHERE steam_id = ?').run(steamId);
+    })();
+    syncErrors.delete(steamId);
+    log('account_deleted', { steamId });
+    res.setHeader('Set-Cookie', `${cookieName}=; Max-Age=0; ${cookieAttrs}`);
+    res.json({ ok: true });
+  });
+
   api.post('/sync', syncLimiter, (req, res) => {
     startSync(req.user.steam_id);
     res.status(202).json({ syncing: true });
@@ -426,6 +445,11 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, reviewQueue,
     const { changes } = db.prepare('DELETE FROM invites WHERE id = ? AND used_by IS NULL').run(Number(req.params.id));
     if (!changes) throw httpError(404, 'No unused invite with that id');
     res.json({ ok: true });
+  });
+
+  // Public: the operator details the privacy page shows.
+  app.get('/api/site-info', (req, res) => {
+    res.json({ operatorContact: config.operatorContact || null, hostedIn: config.hostedIn || null, owner: db.prepare('SELECT name FROM users WHERE steam_id = ?').get(config.ownerSteamId)?.name || null });
   });
 
   api.use('/admin', admin);

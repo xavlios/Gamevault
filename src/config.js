@@ -27,6 +27,12 @@ export function loadConfig(env = process.env) {
   const allowed = (env.ALLOWED_STEAM_IDS || '').split(',').map((s) => s.trim()).filter(Boolean);
   if (!allowed.every((id) => STEAM_ID.test(id))) errors.push('ALLOWED_STEAM_IDS must be a comma-separated list of 17-digit SteamID64s');
 
+  // Optional, shown on the privacy page: who runs this server and how to reach them, and where it is hosted.
+  const operatorContact = (env.OPERATOR_CONTACT || '').trim();
+  const hostedIn = (env.HOSTED_IN || '').trim();
+  if (operatorContact.length > 200) errors.push('OPERATOR_CONTACT must be 200 characters or fewer');
+  if (hostedIn.length > 100) errors.push('HOSTED_IN must be 100 characters or fewer');
+
   const port = Number(env.PORT || 3000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) errors.push('PORT must be a number between 1 and 65535');
 
@@ -45,6 +51,8 @@ export function loadConfig(env = process.env) {
     // Caddy on the same machine: 'loopback'. Set to the proxy's IP if it lives elsewhere.
     trustProxy: env.TRUST_PROXY || 'loopback',
     // Production unless explicitly set to development; works on Windows without shell env syntax.
-    production: env.NODE_ENV !== 'development'
+    production: env.NODE_ENV !== 'development',
+    operatorContact,
+    hostedIn
   };
 }

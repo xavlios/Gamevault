@@ -484,3 +484,47 @@ test('load-reviews endpoint queues missing ratings and shows progress on /api/me
   assert.ok(games.every((g) => g.review_checked === 1));
   assert.equal((await req('/api/reviews/load', { method: 'POST' })).status, 401, 'members only');
 });
+
+// ---- Privacy page and Delete my account ----
+test('privacy settings are optional and length-checked; site info is public', async () => {
+  const base = { STEAM_API_KEY: 'A'.repeat(32), BASE_URL: BASE, OWNER_STEAM_ID: ME, SECRET_KEY: SECRET };
+  assert.equal(loadConfig(base).operatorContact, '');
+  assert.equal(loadConfig({ ...base, HOSTED_IN: ' Canada ' }).hostedIn, 'Canada');
+  assert.throws(() => loadConfig({ ...base, OPERATOR_CONTACT: 'x'.repeat(201) }), /OPERATOR_CONTACT/);
+  const res = await req('/api/site-info'); // signed out
+  assert.equal(res.status, 200);
+  assert.deepEqual(Object.keys(await res.json()).sort(), ['hostedIn', 'operatorContact', 'owner']);
+});
+
+test('a member can delete their own account and everything stored about them', async () => {
+  const GONE = '76561198000000009';
+  const s = session(GONE, 'tok-gone');
+  db.prepare('INSERT OR IGNORE INTO members (steam_id, added_at) VALUES (?, ?)').run(GONE, Date.now());
+  db.prepare("INSERT INTO games (steam_id, appid, name, notes) VALUES (?, 10, 'Game Ten', 'secret')").run(GONE);
+  db.prepare("INSERT INTO watchlist (steam_id, title, created_at) VALUES (?, 'W', 1)").run(GONE);
+  db.prepare("UPDATE users SET api_key_enc = 'v1:x' WHERE steam_id = ?").run(GONE);
+  const { id } = await (await req('/api/lists', { cookie: s, method: 'POST', body: { name: 'L' } })).json();
+  await req(`/api/lists/${id}/items`, { cookie: s, method: 'POST', body: { appid: 10 } });
+  const { shareUrl } = await (await req(`/api/lists/${id}/share`, { cookie: s, method: 'POST' })).json();
+  db.prepare("INSERT INTO invites (token_hash, created_by, created_at, expires_at, used_by, used_at) VALUES ('h-gone', ?, 1, 2, ?, 1)").run(ME, GONE);
+
+  assert.equal((await req('/api/me', { cookie: s, method: 'DELETE', body: {} })).status, 400, 'needs confirmation');
+  assert.equal((await req('/api/me', { cookie: s, method: 'DELETE', body: { confirm: 'DELETE' }, origin: 'https://evil.example' })).status, 403, 'CSRF-protected');
+  const res = await req('/api/me', { cookie: s, method: 'DELETE', body: { confirm: 'DELETE' } });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('set-cookie'), /gv_session=; Max-Age=0/);
+
+  for (const table of ['users', 'members', 'sessions', 'games', 'watchlist', 'lists']) {
+    assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE steam_id = ?`).get(GONE).n, 0, table);
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM list_items WHERE list_id = ?').get(id).n, 0, 'list entries');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM invites WHERE used_by = ?').get(GONE).n, 0, 'used invite removed, not reopened');
+  assert.equal((await req(`/api/share/${shareUrl.split('/share/')[1]}`)).status, 404, 'share link dead');
+  assert.equal((await req('/api/me', { cookie: s })).status, 401, 'signed out');
+  assert.equal((await req('/api/games', { cookie: mine })).status, 200, 'other members unaffected');
+});
+
+test('the owner cannot delete their own account', async () => {
+  assert.equal((await req('/api/me', { cookie: mine, method: 'DELETE', body: { confirm: 'DELETE' } })).status, 400);
+  assert.equal((await req('/api/me', { cookie: mine })).status, 200);
+});

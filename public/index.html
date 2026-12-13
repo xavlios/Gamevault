@@ -11,20 +11,26 @@
 </head>
 <body>
   <div class="shell">
-    <nav class="nav" aria-label="Main" hidden>
-      <div class="brand">Game<span>vault</span></div>
-      <a href="#/dashboard" data-route="dashboard">Dashboard</a>
-      <a href="#/games" data-route="games">All games</a>
-      <a href="#/watchlist" data-route="watchlist">Watchlist</a>
-      <a href="#/lists" data-route="lists">Play lists</a>
-      <a href="#/settings" data-route="settings">Settings</a>
-      <a href="#/admin" data-route="admin" hidden>Admin</a>
-      <div class="me">
-        <img class="avatar" alt="" hidden>
-        <div><div class="me-name"></div><button class="link" id="logout" type="button">Sign out</button></div>
-      </div>
-    </nav>
-    <main id="view" tabindex="-1"></main>
+    <div class="frame">
+      <nav class="nav" aria-label="Main" hidden>
+        <div class="brand">Game<span>vault</span></div>
+        <a href="#/dashboard" data-route="dashboard">Dashboard</a>
+        <a href="#/games" data-route="games">All games</a>
+        <a href="#/watchlist" data-route="watchlist">Watchlist</a>
+        <a href="#/lists" data-route="lists">Play lists</a>
+        <a href="#/settings" data-route="settings">Settings</a>
+        <a href="#/admin" data-route="admin" hidden>Admin</a>
+        <div class="me">
+          <img class="avatar" alt="" hidden>
+          <div><div class="me-name"></div><button class="link" id="logout" type="button">Sign out</button></div>
+        </div>
+      </nav>
+      <main id="view" tabindex="-1"></main>
+    </div>
+    <footer class="site-footer">
+      <span>Gamevault is not affiliated with or endorsed by Valve Corporation. Steam and the Steam logo are trademarks of Valve Corporation.</span>
+      <a href="#/privacy">Privacy</a>
+    </footer>
   </div>
 </body>
 </html>

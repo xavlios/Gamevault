@@ -50,6 +50,12 @@ Later:
 - [ ] Live updates on the share page, so viewers see changes without refreshing
 - [ ] Shared lists that other members can edit together (e.g. co-streamers)
 
+## Public hosting
+- [x] 0.8: Privacy page, "not affiliated with Valve" footer, and Delete my account
+- [ ] Real visitor IPs behind Cloudflare: a trusted-proxy setting plus Caddy config, so rate limits and logs see each visitor's real IP
+- [ ] Self-host the fonts instead of loading them from Google Fonts
+- [ ] Daily Steam API call counter on the Admin page (Steam allows 100,000 calls a day per key)
+
 ## Already planned
 - [ ] Game database search for the watchlist (IGDB)
 - [ ] Release-date alerts for watchlist games

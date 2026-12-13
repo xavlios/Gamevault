@@ -20,6 +20,8 @@ These use made-up demo games and players.
 | **Sign in through Steam** | **On a phone** |
 | ![Sign-in page](docs/screenshots/sign-in.png) | <img src="docs/screenshots/mobile-dashboard.png" alt="Dashboard on a phone" width="260"> |
 
+Also see the [Privacy page](docs/screenshots/privacy.png) every server gets.
+
 ## Features
 
 - **Sign in through Steam** (OpenID). Gamevault never sees anyone's Steam password.
@@ -30,6 +32,7 @@ These use made-up demo games and players.
 - **Game page:** Steam's **Recent reviews** (last 30 days) and **All reviews** ratings, each with the positive/negative split and counts; achievements sorted rarest first; and friends on the same server who also played it.
 - **Watchlist:** track games that aren't in your Steam library (unreleased, other platforms, jam games) with release date, platforms and notes.
 - **Play order lists:** plan the order you'll play games in, like a stream schedule. Pull games from your library or watchlist, drag them into order, and add a planned date, a **private note** only you see and a **public note** for viewers. Tick games off as you play them, and share a read-only link so viewers can see what's up next.
+- **Privacy page and Delete my account:** a public Privacy page explains what's stored, who can see it and how to delete it. Any member can permanently delete their own account and data from Settings. A footer on every page notes that Gamevault isn't affiliated with Valve.
 - **Invite links:** the owner sends friends one-time links that expire after 7 days. No config edits or restarts.
 - **Admin page:** the owner can add or remove people at any time. Removing someone signs them out immediately.
 - **Bring your own API key:** each person can save their own Steam API key, so their syncs don't use the owner's.
@@ -81,6 +84,8 @@ Edit `.env`:
 | `BASE_URL` | Yes | The exact URL people open, no trailing slash, e.g. `https://gamevault.example.com` |
 | `OWNER_STEAM_ID` | Yes | Your SteamID64. The owner gets the Admin page and can't be removed |
 | `SECRET_KEY` | Yes | 64 hex characters that encrypt members' saved API keys. Generate with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+| `OPERATOR_CONTACT` | No | Shown on the Privacy page: how members reach you about their data (an email or Discord handle). Recommended if people outside your household use it |
+| `HOSTED_IN` | No | Shown on the Privacy page: the country your server is in |
 | `ALLOWED_STEAM_IDS` | No | Extra SteamID64s to add as members at startup, comma-separated. Usually you use invite links instead |
 | `PORT` | No | Port to listen on (default `3000`) |
 | `HOST` | No | Address to listen on (default `127.0.0.1`, only reachable through your reverse proxy) |
@@ -157,6 +162,8 @@ npm audit --omit=dev
 sudo systemctl restart gamevault
 ```
 
+**Upgrading to 0.8:** nothing required. Optionally set `OPERATOR_CONTACT` and `HOSTED_IN` in `.env` so the Privacy page shows them.
+
 **Upgrading to 0.7:** nothing to change. Press **Sync now** (or **Load reviews** on the Review sentiment chart) once, and every missing review rating loads in the background.
 
 **Upgrading to 0.6:** nothing to change. Game pages show Steam's recent and all-time review ratings. Review lookups now use Steam's current reviews API (the old one is deprecated), and the database adds its new columns on start.
@@ -185,6 +192,15 @@ Everything happens on the **Admin** page, which only the owner sees.
 - **Remove:** **Remove** signs the person out everywhere immediately and stops them signing in again. Their library, notes and watchlist are kept, so adding them back restores everything. **Remove + delete data** also deletes all of their data permanently.
 
 The owner can't be removed. To hand a server to someone else, change `OWNER_STEAM_ID` and restart.
+
+### Hosting it on the public internet
+
+Gamevault is invite-only, so a public address is fine: anyone can reach the sign-in page, but only members get in. Before you open it up:
+
+- Serve it over HTTPS (Caddy above, or a Cloudflare Tunnel in front of Caddy) and set `BASE_URL` to the `https://` address.
+- Update your Steam Web API key's registered domain at https://steamcommunity.com/dev/apikey.
+- Set `OPERATOR_CONTACT` and `HOSTED_IN` so the **Privacy** page (linked in every page's footer) tells members who runs the server and where their data lives. Steam's API terms ask sites that use the API to publish a privacy policy covering user data.
+- If you put Cloudflare (or another proxy) in front of Caddy, configure Caddy's `trusted_proxies` so it passes on visitors' real IP addresses. Otherwise every visitor looks like the same address to Gamevault's rate limits and logs.
 
 ### Members' own Steam API keys
 
@@ -219,6 +235,8 @@ Every item on this checklist was reviewed for Gamevault. Items marked **tested**
 | HTTPS enforced | HSTS and Secure cookies switch on automatically when `BASE_URL` is `https`. Caddy handles certificates |
 | Environment variables checked | All are validated at startup, and the app won't start if any are missing or malformed. **Tested** |
 | Suspicious activity logged | Failed or forged logins, sign-ins by non-members, invalid invite links, blocked admin access, blocked cross-site requests, rate-limit hits and server errors are logged as JSON lines to stderr. Invites created and used, members added and removed, and saved API keys are logged too |
+| Account deletion | Members can permanently delete their own account from Settings: library, notes, watchlist, play lists and their share links, saved API key and sessions, in one transaction. It requires typing DELETE and is CSRF-protected. Invites they used are deleted rather than reopened. The owner can't delete themselves. **Tested** |
+| Privacy | A public Privacy page lists what's stored, who can see it, the outside services involved and how to delete it. Optional `OPERATOR_CONTACT` and `HOSTED_IN` fill in the contact and location. Every page notes that Gamevault isn't affiliated with Valve |
 | Admin locked down | The Admin page and every `/api/admin` route check on the server that the request comes from `OWNER_STEAM_ID`. Anyone else gets 403 and is logged. The owner can't be removed. **Tested** |
 | File uploads | Not applicable: Gamevault accepts no uploads. JSON request bodies are capped at 32 KB |
 | Prices verified on server | Not applicable: nothing is bought or sold |
