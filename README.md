@@ -42,7 +42,7 @@ Also see the [Privacy page](docs/screenshots/privacy.png) every server gets.
 - **Admin page:** the owner can add or remove people at any time. Removing someone signs them out immediately.
 - **Everyone brings their own API key:** each member adds their own free Steam API key in Settings before syncing, so nobody's syncs run down the owner's key.
 
-Planned: wishlist deals, How Long to Beat times, "what should I play next" suggestions, more statuses and tags, and automatic refresh. See [TODO.md](TODO.md) for the full list.
+Planned: more for the Wishlist (historical low prices, sale alerts, prices in each member's own country), How Long to Beat times, "what should I play next" suggestions, more statuses and tags, and automatic refresh. See [TODO.md](TODO.md) for the full list.
 
 ## Self-hosting your own Gamevault
 
