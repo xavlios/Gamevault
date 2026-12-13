@@ -19,7 +19,7 @@ What's planned, roughly in priority order. Tick items off as they ship.
 - [x] 0.11: Main story, Main + extras and Completionist times (from IGDB) on game pages and in the All games list
 - [x] 0.11: Your own times for any game, per field, overriding IGDB's (only you see them)
 - [x] 0.11: "Time left" estimate from your playtime against the main story
-- [ ] Sort and filter All games by time to beat or time left (e.g. "short games")
+- [x] Sort and filter All games by time to beat or time left (e.g. "short games") (0.11.1)
 
 ## What should I play next
 - [ ] Suggestions panel: Next Up, Quick Wins (short HLTB), Return To (started, not played recently), Almost Done (high achievement %)

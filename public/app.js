@@ -129,10 +129,34 @@ async function libraryScreen() {
 // All games: its own tab, with a Grid (cover art) or List (table) view. The choice is remembered per browser.
 const VIEW_KEY = 'gv_games_view';
 const savedView = () => { try { return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid'; } catch { return 'grid'; } };
+// Time to beat used for length: the main story, or main + extras when that's all there is (same as Time left).
+const ttbTarget = (g) => g.ttb?.main_min ?? g.ttb?.extra_min ?? null;
+// Minutes left, or null for games that are finished, past their time or have no time, so those sort last.
+const minLeft = (g) => (g.status === 'Finished' || !g.ttb?.left_min ? null : g.ttb.left_min);
+const GAME_SORTS = [
+  ['recent', 'Recently played', null],
+  ['name', 'Name (A to Z)', (a, b) => a.name.localeCompare(b.name)],
+  ['playtime', 'Most played', (a, b) => (b.playtime_forever || 0) - (a.playtime_forever || 0)],
+  ['short', 'Shortest to beat', (a, b) => by(ttbTarget)(a, b)],
+  ['long', 'Longest to beat', (a, b) => by(ttbTarget, -1)(a, b)],
+  ['left', 'Least time left', (a, b) => by(minLeft)(a, b)]
+];
+const GAME_LENGTHS = [
+  ['any', 'Any length', () => true],
+  ['short', 'Short (under 10 h)', (g) => ttbTarget(g) != null && ttbTarget(g) < 600],
+  ['medium', 'Medium (10 to 30 h)', (g) => ttbTarget(g) >= 600 && ttbTarget(g) < 1800],
+  ['long', 'Long (30 h or more)', (g) => ttbTarget(g) >= 1800],
+  ['almost', 'Under 5 h left', (g) => minLeft(g) != null && minLeft(g) <= 300],
+  ['unknown', 'No time to beat yet', (g) => ttbTarget(g) == null]
+];
+const GAME_SORT_KEY = 'gv_games_sort';
+let gameLength = 'any';
 
 async function gamesScreen() {
   const games = await api('/games');
   let view = savedView();
+  let sort = 'recent';
+  try { const saved = localStorage.getItem(GAME_SORT_KEY); if (GAME_SORTS.some(([v]) => v === saved)) sort = saved; } catch {}
   const out = h('div');
   const count = h('span', { class: 'sub', role: 'status' });
   const search = h('input', { class: 'input', type: 'search', placeholder: 'Search games', 'aria-label': 'Search games', value: librarySearch,
@@ -140,11 +164,14 @@ async function gamesScreen() {
 
   function fill() {
     const q = librarySearch.trim().toLowerCase();
-    const rows = games.filter((g) => (libraryFilter === 'All' || g.status === libraryFilter) && (!q || g.name.toLowerCase().includes(q)));
+    const inLength = GAME_LENGTHS.find(([v]) => v === gameLength)[2];
+    const compare = GAME_SORTS.find(([v]) => v === sort)[2];
+    const rows = games.filter((g) => (libraryFilter === 'All' || g.status === libraryFilter) && inLength(g) && (!q || g.name.toLowerCase().includes(q)));
+    if (compare) rows.sort(compare);
     count.textContent = `${rows.length} ${rows.length === 1 ? 'game' : 'games'}`;
     if (!rows.length) return out.replaceChildren(h('p', { class: 'empty' }, 'No games match.'));
     out.replaceChildren(view === 'grid'
-      ? h('div', { class: 'cover-grid' }, rows.map(coverTile))
+      ? h('div', { class: 'cover-grid' }, rows.map((g) => coverTile(g, sort)))
       : h('div', { class: 'panel table-wrap', style: 'padding:0' }, h('table', {},
           h('thead', {}, h('tr', {}, ['Game', 'Status', 'Playtime', 'Main story', 'Time left', 'Achievements', 'Notes'].map((t) => h('th', { scope: 'col' }, t)))),
           h('tbody', {}, rows.map((g) => h('tr', {},
@@ -165,21 +192,31 @@ async function gamesScreen() {
     [['grid', 'Grid'], ['list', 'List']].map(([v, label]) => h('button', { class: 'pill', type: 'button', 'aria-pressed': String(v === view),
       onClick: (e) => { view = v; try { localStorage.setItem(VIEW_KEY, v); } catch {} toggle(views, 'aria-pressed')(e); fill(); } }, label)));
 
+  const sortSelect = h('select', { class: 'input', id: 'games-sort', onChange: (e) => { sort = e.target.value; try { localStorage.setItem(GAME_SORT_KEY, sort); } catch {} fill(); } },
+    GAME_SORTS.map(([v, label]) => h('option', { value: v, selected: v === sort }, label)));
+  const lengthSelect = h('select', { class: 'input', id: 'games-length', onChange: (e) => { gameLength = e.target.value; fill(); } },
+    GAME_LENGTHS.map(([v, label]) => h('option', { value: v, selected: v === gameLength }, label)));
+
   fill();
   show(
     h('div', { class: 'row' }, h('div', {}, h('h1', {}, 'All games'), count), search),
     h('div', { class: 'row' }, pills, views),
+    h('div', { class: 'row', style: 'justify-content:flex-start' },
+      h('div', { class: 'row', style: 'justify-content:flex-start;gap:8px' }, h('label', { class: 'sub', for: 'games-sort' }, 'Sort by'), sortSelect),
+      h('div', { class: 'row', style: 'justify-content:flex-start;gap:8px' }, h('label', { class: 'sub', for: 'games-length' }, 'Length'), lengthSelect)),
     out);
 }
 
 // Steam's tall library art, falling back to the wide header image for games that don't have it.
-function coverTile(g) {
+function coverTile(g, sort) {
   const p = pct(g);
+  // When sorting by time to beat, show that time on the tile instead of playtime.
+  const right = sort === 'left' ? timeLeft(g) : sort === 'short' || sort === 'long' ? (ttbTarget(g) ? `${hours(ttbTarget(g))} to beat` : '\u2014') : hours(g.playtime_forever);
   const img = artImg(g, 'capsule');
   return h('a', { class: 'tile', href: `#/game/${g.appid}` },
     h('div', { class: 'tile-art' }, img, g.status !== 'Backlog' && h('span', { class: `status s-${g.status} tile-badge` }, g.status)),
     h('div', { class: 'tile-title' }, g.name),
-    h('div', { class: 'tile-meta' }, h('span', {}, p != null ? `${p}%` : '\u2014'), h('span', {}, hours(g.playtime_forever))));
+    h('div', { class: 'tile-meta' }, h('span', {}, p != null ? `${p}%` : '\u2014'), h('span', {}, right)));
 }
 
 // ---------- Dashboard donuts ----------

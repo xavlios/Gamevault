@@ -31,7 +31,7 @@ Also see the [Privacy page](docs/screenshots/privacy.png) every server gets.
 - **Sign in through Steam** (OpenID). Gamevault never sees anyone's Steam password.
 - **Library sync:** owned games, total and last-2-weeks playtime and achievement counts. After each sync, Steam review ratings for your whole library load in the background, with live progress on the Review sentiment chart. A **Load reviews** button on the chart picks up any that are still missing.
 - **Dashboard:** stat tiles, a **Status breakdown** donut (how many games are Backlog, Playing, Finished or Dropped) and a **Review sentiment** donut (how your games are rated on Steam, from Overwhelmingly Positive to Negative, with the share that are positive), plus your recently played games.
-- **All games tab:** browse your whole library as a **grid of cover art** (title, achievement % and hours under each cover) or as a **list** table, filtered by status and searchable. Your choice of view is remembered in that browser.
+- **All games tab:** browse your whole library as a **grid of cover art** (title, achievement % and hours under each cover) or as a **list** table, filtered by status and length (short, medium, long, under 5 h left), sorted by recently played, name, playtime, shortest or longest to beat, or least time left, and searchable. Your view and sort are remembered in that browser.
 - **Statuses and notes:** mark each game Backlog, Playing, Finished or Dropped, and keep private notes on it.
 - **Time to beat:** Main story, Main + extras and Completionist times from IGDB on every game page, with bars showing your playtime against each, a **Time left** estimate, and **Main story** and **Time left** columns in All games. Set your own times for any game (only you see them). Needs a free Twitch developer app; see step 4b.
 - **Game page:** Steam's **Recent reviews** (last 30 days) and **All reviews** ratings, each with the positive/negative split and counts; achievements sorted rarest first; and friends on the same server who also played it.
@@ -191,6 +191,8 @@ npm ci
 npm audit --omit=dev
 sudo systemctl restart gamevault
 ```
+
+**Upgrading to 0.11.1:** nothing to change. All games can now be sorted and filtered by time to beat and time left.
 
 **Upgrading to 0.11:** nothing required. To show IGDB's times to beat, add `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` (step 4b), restart and press **Sync now**. The database adds its new columns on start.
 
