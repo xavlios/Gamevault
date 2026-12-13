@@ -229,28 +229,28 @@ function donut(title, slices, caption, footer = null) {
 // Game page: how long to beat, with your playtime against each time, and your own times if you set them.
 function ttbPanel(g) {
   const t = g.ttb || {};
-  const panel = h('section', { class: 'panel', style: 'display:flex;flex-direction:column;gap:16px' });
+  const panel = h('section', { class: 'panel ttb', style: 'display:flex;flex-direction:column;gap:14px' });
   const rows = [['Main story', 'main'], ['Main + extras', 'extra'], ['Completionist', 'complete']];
   const any = rows.some(([, k]) => t[`${k}_min`] != null);
 
   function view() {
     panel.replaceChildren(
-      h('div', { class: 'row' }, h('h2', { style: 'font-size:18px' }, 'How long to beat'),
-        h('button', { class: 'btn ghost', type: 'button', style: 'min-height:36px', onClick: edit }, any ? 'Edit times' : 'Add your own times')),
+      h('div', { class: 'row' }, h('h2', { style: 'font-size:16px' }, 'How long to beat'),
+        h('button', { class: 'link', type: 'button', onClick: edit }, any ? 'Edit times' : 'Add your own times')),
       any
-        ? h('div', { style: 'display:flex;flex-direction:column;gap:12px' }, rows.map(([label, k]) => {
+        ? h('div', { class: 'ttb-cols' }, rows.map(([label, k]) => {
             const min = t[`${k}_min`];
             const pctDone = min ? Math.min(100, Math.round(((g.playtime_forever || 0) / min) * 100)) : 0;
-            return h('div', { class: 'ttb-row' },
-              h('span', { class: 'ttb-label' }, label),
-              h('div', { class: 'bar', role: 'progressbar', 'aria-label': `${label}: your playtime against the time to beat`, 'aria-valuenow': pctDone, 'aria-valuemin': 0, 'aria-valuemax': 100 },
-                h('div', { style: `width:${pctDone}%` })),
-              h('span', { class: 'ttb-value' }, min ? hours(min) : '\u2014', t[`${k}_source`] === 'you' && h('span', { class: 'ttb-yours' }, 'yours')));
+            return h('div', { class: 'ttb-col' },
+              h('span', { class: 'ttb-label' }, label, t[`${k}_source`] === 'you' && h('span', { class: 'ttb-yours' }, 'yours')),
+              h('strong', { class: 'ttb-value' }, min ? hours(min) : '\u2014'),
+              min && h('div', { class: 'bar', role: 'progressbar', 'aria-label': `${label}: your playtime against the time to beat`, 'aria-valuenow': pctDone, 'aria-valuemin': 0, 'aria-valuemax': 100 },
+                h('div', { style: `width:${pctDone}%` })));
           }))
-        : h('p', { class: 'empty', style: 'padding:0' }, me.timeToBeat ? 'No time-to-beat data for this game yet.' : 'Time to beat isn\u2019t set up on this server yet.', ' You can add your own times.'),
-      h('p', { class: 'sub', style: 'margin:0' },
-        `Bars show your ${hours(g.playtime_forever || 0)} of playtime against each time. `,
-        me.timeToBeat ? ['Averages from ', h('a', { href: 'https://www.igdb.com', target: '_blank', rel: 'noopener noreferrer' }, 'IGDB'), t.submissions ? ` (${fmt(t.submissions)} player submissions).` : '.'] : null));
+        : h('p', { class: 'sub', style: 'margin:0' }, me.timeToBeat ? 'No time-to-beat data for this game yet.' : 'Time to beat isn\u2019t set up on this server yet.'),
+      any && me.timeToBeat && h('p', { class: 'ttb-note' }, 'Bars show your playtime. Averages from ',
+        h('a', { href: 'https://www.igdb.com', target: '_blank', rel: 'noopener noreferrer' }, 'IGDB'),
+        t.submissions ? ` \u00b7 ${fmt(t.submissions)} submissions` : ''));
   }
 
   function edit() {
@@ -267,7 +267,7 @@ function ttbPanel(g) {
       catch (err) { msg.textContent = err.message; }
     };
     panel.replaceChildren(
-      h('h2', { style: 'font-size:18px' }, 'Your times to beat'),
+      h('h2', { style: 'font-size:16px' }, 'Your times to beat'),
       h('p', { class: 'sub', style: 'margin:0' }, 'Only you see these. Leave a box empty to use IGDB\u2019s time.'),
       h('form', { style: 'display:flex;flex-direction:column;gap:14px', onSubmit: (e) => {
         e.preventDefault();

@@ -155,8 +155,12 @@ td a { color: #F4F6F8; font-weight: 500; }
 img.art-missing { opacity: 0; }
 
 /* Game page: how long to beat */
-.ttb-row { display: grid; grid-template-columns: 130px 1fr 110px; align-items: center; gap: 12px; font-size: 14px; }
-.ttb-label { color: var(--soft); }
-.ttb-value { min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; display: flex; gap: 6px; justify-content: flex-end; align-items: center; }
-.ttb-yours { font-size: 11px; padding: 2px 6px; border-radius: 8px; background: #262E3A; color: var(--teal); }
-.ttb-row .bar { height: 8px; }
+.panel.ttb { padding: 16px 22px; }
+.ttb-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.ttb-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ttb-label { color: var(--soft); font-size: 13px; display: flex; gap: 6px; align-items: center; }
+.ttb-value { font-size: 18px; font-variant-numeric: tabular-nums; }
+.ttb-yours { font-size: 11px; padding: 1px 6px; border-radius: 8px; background: #262E3A; color: var(--teal); }
+.ttb-col .bar { height: 4px; margin-top: 4px; }
+.ttb-note { margin: 0; font-size: 12px; color: var(--soft); }
+@media (max-width: 520px) { .ttb-cols { gap: 12px; } .ttb-value { font-size: 16px; } }
