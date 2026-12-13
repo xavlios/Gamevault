@@ -8,6 +8,7 @@ import { loginUrl, verifyAssertion } from './steam.js';
 import { encrypt } from './secrets.js';
 import { registerLists } from './lists.js';
 import { ratingLabel } from './reviews.js';
+import { refreshLibraryArt } from './art.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
 const SESSION_DAYS = 30;
@@ -277,7 +278,18 @@ export function createApp({ config, db, steamFor, serverSteam, syncFn, checkKey,
     res.status(202).json({ syncing: true });
   });
 
-  api.get('/games', (req, res) => {
+  // Art lookups heal on their own: missing art is looked up (keyless) when the library is opened, at most every
+  // 10 minutes per member, waiting up to 8 s so covers usually show on the same visit.
+  const artCheckedAt = new Map();
+  async function healArt(steamId) {
+    if (Date.now() - (artCheckedAt.get(steamId) || 0) < 10 * 60_000) return;
+    artCheckedAt.set(steamId, Date.now());
+    const job = refreshLibraryArt(db, serverSteam, steamId).catch((err) => log('art_lookup_failed', { steamId, error: err.message }));
+    await Promise.race([job, new Promise((r) => setTimeout(r, 8000))]);
+  }
+
+  api.get('/games', async (req, res) => {
+    await healArt(req.user.steam_id);
     res.json(db.prepare(`SELECT g.appid, g.name, g.playtime_forever, g.playtime_2weeks, g.last_played, g.ach_total, g.ach_done, g.status, g.notes,
         r.review_desc, (r.total_positive IS NOT NULL) AS review_checked, a.header_path, a.capsule_path
       FROM games g LEFT JOIN app_reviews r ON r.appid = g.appid LEFT JOIN app_art a ON a.appid = g.appid

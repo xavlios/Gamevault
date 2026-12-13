@@ -127,6 +127,12 @@ export function openDb(path) {
   for (const col of ['total_positive', 'total_negative', 'recent_positive', 'recent_negative', 'recent_checked_at']) {
     if (!reviewCols.has(col)) db.exec(`ALTER TABLE app_reviews ADD COLUMN ${col} INTEGER`);
   }
+  // 0.10.2 one-time fix: 0.10.1 wrongly rejected art paths with the hash in the filename and cached them as
+  // "no art", so forget those entries and look them up again.
+  if (db.pragma('user_version', { simple: true }) < 1) {
+    db.exec('DELETE FROM app_art WHERE header_path IS NULL AND capsule_path IS NULL');
+    db.pragma('user_version = 1');
+  }
   // Added in 0.10: when each member's Steam wishlist was last fetched.
   if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'wishlist_checked_at')) {
     db.exec('ALTER TABLE users ADD COLUMN wishlist_checked_at INTEGER');

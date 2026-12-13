@@ -48,13 +48,14 @@ export async function verifyAssertion(query, baseUrl, state, { fetchFn = fetch, 
 }
 
 // Steam serves game art from hashed paths that can't be guessed from the appid, so the store reports them:
-// assets.asset_url_format ("steam/apps/620/${FILENAME}?t=123", or with a 40-hex hash folder) plus a filename
-// per image. Paths are checked strictly before use and stored relative to Steam's asset host.
+// assets.asset_url_format ("steam/apps/620/${FILENAME}?t=123") plus a filename per image. The 40-hex hash folder
+// can be in either: the format ("steam/apps/1/<hash>/${FILENAME}") or the filename ("<hash>/header.jpg").
+// Paths are checked strictly before use (at most one hash folder) and stored relative to Steam's asset host.
 const ASSET_PATH = /^steam\/apps\/\d+\/(?:[0-9a-f]{40}\/)?[A-Za-z0-9_.-]+\.(?:jpe?g|png|webp)(?:\?t=\d+)?$/;
 export function assetPaths(assets) {
   const format = typeof assets?.asset_url_format === 'string' ? assets.asset_url_format : null;
   const path = (file) => {
-    if (!format || typeof file !== 'string' || !/^[A-Za-z0-9_.-]+$/.test(file)) return null;
+    if (!format || typeof file !== 'string' || !/^(?:[0-9a-f]{40}\/)?[A-Za-z0-9_.-]+$/.test(file)) return null;
     const p = format.replace('${FILENAME}', file);
     return ASSET_PATH.test(p) ? p : null;
   };

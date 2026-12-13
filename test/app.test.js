@@ -36,6 +36,7 @@ fakeSteam.wishlist = async (id) => { wishCalls.wishlist++; return id === ME ? [{
 fakeSteam.storeItems = async (appids) => { wishCalls.store++; return appids.map((appid) => ({ appid, name: `Store ${appid}`, is_free: 0, coming_soon: 0, release_date: 1600000000,
   release_display: null, price_cents: 999, original_cents: 1999, discount_pct: 50, price_text: '$9.99', original_text: '$19.99', review_label: 'Very Positive', review_pct: 90, review_count: 1234 })); };
 const appWishlist = createWishlist(db, fakeSteam, { country: 'US' });
+fakeSteam.appArt = async (ids) => ids.map((appid) => ({ appid, header_path: `steam/apps/${appid}/${'c'.repeat(40)}/header.jpg`, capsule_path: null }));
 let server;
 let nextLogin = null; // the SteamID the fake Steam login returns
 const usedKeys = [];
@@ -678,7 +679,7 @@ test('asset paths: hashed and plain forms accepted, anything else rejected', asy
   ]) assert.equal(assetPaths(bad).header_path, null, JSON.stringify(bad));
 });
 
-test('library art: looked up 100 at a time, cached 30 days, delisted games remembered as no art', async () => {
+test('library art: looked up 100 at a time, cached 30 days, games with no art retried', async () => {
   const { refreshLibraryArt } = await import('../src/art.js');
   const adb = openDb(':memory:');
   adb.prepare("INSERT INTO users (steam_id, name) VALUES (?, 'x')").run(ME);
@@ -692,7 +693,8 @@ test('library art: looked up 100 at a time, cached 30 days, delisted games remem
   assert.equal(adb.prepare('SELECT header_path FROM app_art WHERE appid = 7').get().header_path, null, 'delisted: cached with no art');
   calls.length = 0;
   await refreshLibraryArt(adb, steam, ME, t0 + 10 * 86_400_000);
-  assert.deepEqual(calls, [], 'cached');
+  assert.deepEqual(calls, [1], 'found art cached; only the game with no art is asked again');
+  calls.length = 0;
   await refreshLibraryArt(adb, steam, ME, t0 + 31 * 86_400_000);
   assert.deepEqual(calls, [100, 20], 'refreshed after 30 days');
 });
@@ -719,4 +721,59 @@ test('games, game page and shared lists return art paths', async () => {
   const { shareUrl } = await (await req(`/api/lists/${id}/share`, { cookie: mine, method: 'POST' })).json();
   const shared = await (await req(`/api/share/${shareUrl.split('/share/')[1]}`)).json();
   assert.equal(shared.items[0].header_path, 'steam/apps/10/header.jpg');
+});
+
+// ---- 0.10.2: hash in the filename, retries, one-time cleanup, self-healing lookups ----
+test('asset paths: the hash folder can be in the filename; two hash folders are rejected', async () => {
+  const { assetPaths } = await import('../src/steam.js');
+  const hash = 'f812eaeb20b761fe4ca614c29891d79bde98f2c2';
+  assert.deepEqual(assetPaths({ asset_url_format: 'steam/apps/2384860/${FILENAME}?t=1760365403', header: `${hash}/header.jpg`, library_capsule: `${hash}/library_capsule.jpg` }),
+    { header_path: `steam/apps/2384860/${hash}/header.jpg?t=1760365403`, capsule_path: `steam/apps/2384860/${hash}/library_capsule.jpg?t=1760365403` });
+  assert.equal(assetPaths({ asset_url_format: `steam/apps/1/${hash}/\${FILENAME}`, header: `${hash}/header.jpg` }).header_path, null);
+  assert.equal(assetPaths({ asset_url_format: 'steam/apps/1/${FILENAME}', header: 'nothex/header.jpg' }).header_path, null);
+  assert.equal(assetPaths({ asset_url_format: 'steam/apps/825450/${FILENAME}', library_capsule: 'portrait.png' }).capsule_path, 'steam/apps/825450/portrait.png');
+});
+
+test('games with no art found are asked again after a day, not 30', async () => {
+  const { refreshLibraryArt } = await import('../src/art.js');
+  const adb = openDb(':memory:');
+  adb.prepare("INSERT INTO users (steam_id, name) VALUES (?, 'x')").run(ME);
+  adb.prepare("INSERT INTO games (steam_id, appid, name) VALUES (?, 1, 'G')").run(ME);
+  let calls = 0;
+  const steam = { appArt: async () => { calls++; return []; } };
+  const t0 = Date.parse('2026-12-13T12:00:00Z');
+  await refreshLibraryArt(adb, steam, ME, t0);
+  await refreshLibraryArt(adb, steam, ME, t0 + 3_600_000);
+  assert.equal(calls, 1);
+  await refreshLibraryArt(adb, steam, ME, t0 + 25 * 3_600_000);
+  assert.equal(calls, 2);
+});
+
+test('upgrading clears the "no art" entries 0.10.1 cached by mistake, once', async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const file = join(mkdtempSync(join(tmpdir(), 'gv-')), 'gv.db');
+  const old = openDb(file);
+  old.pragma('user_version = 0'); // as a 0.10.1 database
+  old.prepare("INSERT INTO app_art (appid, checked_at) VALUES (1, 1)").run();
+  old.prepare("INSERT INTO app_art (appid, header_path, checked_at) VALUES (2, 'steam/apps/2/header.jpg', 1)").run();
+  old.close();
+  const upgraded = openDb(file);
+  assert.deepEqual(upgraded.prepare('SELECT appid FROM app_art').all().map((r) => r.appid), [2]);
+  upgraded.prepare("INSERT INTO app_art (appid, checked_at) VALUES (3, 1)").run();
+  upgraded.close();
+  assert.equal(openDb(file).prepare('SELECT COUNT(*) AS n FROM app_art WHERE appid = 3').get().n, 1, 'runs only once');
+});
+
+test('opening the library looks up missing art (keyless), at most every 10 minutes', async () => {
+  const ART = '76561198000000011';
+  const s = session(ART, 'tok-art');
+  db.prepare('INSERT OR IGNORE INTO members (steam_id, added_at) VALUES (?, ?)').run(ART, Date.now());
+  db.prepare("INSERT INTO games (steam_id, appid, name) VALUES (?, 777, 'New Game')").run(ART);
+  const games = await (await req('/api/games', { cookie: s })).json();
+  assert.equal(games.find((g) => g.appid === 777).header_path, `steam/apps/777/${'c'.repeat(40)}/header.jpg`, 'shown on the same visit');
+  db.prepare('DELETE FROM app_art WHERE appid = 777').run();
+  const again = await (await req('/api/games', { cookie: s })).json();
+  assert.equal(again.find((g) => g.appid === 777).header_path, null, 'throttled: no second lookup within 10 minutes');
 });
