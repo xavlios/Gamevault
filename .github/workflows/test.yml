@@ -1,0 +1,43 @@
+# Runs the test suite on every pull request (including Dependabot's) and every push to main,
+# so a PR shows a green check or a red X before you merge it.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Read-only: the workflow only needs to check out the code. Pull requests from forks and
+# Dependabot get no secrets and no write access.
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the older run.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Node ${{ matrix.node-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Node Gamevault supports (package.json engines) and the current LTS.
+        node-version: ['22', '24']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      - name: Install exact dependencies
+        run: npm ci
+      - name: Run tests
+        run: npm test
+      - name: Check for known vulnerabilities
+        run: npm audit --omit=dev --audit-level=high

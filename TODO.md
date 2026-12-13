@@ -59,7 +59,7 @@ Later:
 - [ ] Real visitor IPs behind Cloudflare: a trusted-proxy setting plus Caddy config, so rate limits and logs see each visitor's real IP
 - [ ] Self-host the fonts instead of loading them from Google Fonts
 - [x] Dependabot: weekly update PRs (`.github/dependabot.yml`); security update PRs once alerts are on in repo settings
-- [ ] Run the tests automatically on every pull request (GitHub Actions), so Dependabot PRs show pass/fail
+- [x] Run the tests automatically on every pull request and push to main (GitHub Actions, Node 22 and 24), so Dependabot PRs show pass/fail
 - [ ] Daily Steam API call counter on the Admin page (Steam allows 100,000 calls a day per key)
 
 ## Already planned

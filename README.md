@@ -1,5 +1,7 @@
 # Gamevault
 
+[![Tests](https://github.com/xavlios/Gamevault/actions/workflows/test.yml/badge.svg)](https://github.com/xavlios/Gamevault/actions/workflows/test.yml)
+
 A self-hosted home for your games: your Steam library with playtime, achievements, a status for each game and private notes, plus a watchlist for games that aren't on Steam or aren't out yet. Friends sign in with their own Steam accounts.
 
 ![Gamevault dashboard](docs/screenshots/dashboard.png)
@@ -159,7 +161,7 @@ On Windows, run it with a service wrapper such as NSSM, or a scheduled task that
 
 ### Updating
 
-Dependabot opens pull requests on GitHub when a dependency has an update or a security fix. Run `npm test` on the PR's branch (or merge it and run the tests) before deploying it. To get security fixes as well as weekly updates, turn on **Dependabot alerts** and **Dependabot security updates** in the repository's **Settings > Advanced Security** (called **Code security** on some accounts).
+Dependabot opens pull requests on GitHub when a dependency or a GitHub Action has an update or a security fix. Every pull request runs the **Tests** workflow (`.github/workflows/test.yml`) automatically, on Node 22 and 24: it installs the exact locked dependencies, runs the full test suite and checks `npm audit`. Merge when it shows a green check; a red X means the update broke something, and the run's log says what. To get security fixes as well as weekly updates, turn on **Dependabot alerts** and **Dependabot security updates** in the repository's **Settings > Advanced Security** (called **Code security** on some accounts).
 
 
 ```bash
@@ -260,7 +262,7 @@ Every item on this checklist was reviewed for Gamevault. Items marked **tested**
 | File uploads | Not applicable: Gamevault accepts no uploads. JSON request bodies are capped at 32 KB |
 | Prices verified on server | Not applicable: nothing is bought or sold |
 | Debug mode off in production | Gamevault runs in production mode unless `NODE_ENV=development`. Browsers only ever get generic error messages, and details stay in the server log |
-| Vulnerable dependencies | Four direct dependencies (express, helmet, express-rate-limit, better-sqlite3), all up to date, `npm audit` clean at each release. Dependabot (`.github/dependabot.yml`) checks every Monday and opens pull requests: routine minor and patch updates bundled in one, major updates one at a time, and security fixes as soon as GitHub publishes an advisory |
+| Vulnerable dependencies | Four direct dependencies (express, helmet, express-rate-limit, better-sqlite3), all up to date, `npm audit` clean at each release. Dependabot (`.github/dependabot.yml`) checks every Monday and opens pull requests: routine minor and patch updates bundled in one, major updates one at a time, and security fixes as soon as GitHub publishes an advisory. Every pull request and every push to main runs the full test suite and `npm audit` on GitHub Actions, with a read-only token |
 | Unused packages | None. Every dependency is used |
 | Exposed files | Only `public/` is served. `.env`, `data/`, database files and `node_modules/` are in `.gitignore` |
 | Git history scanned for secrets | Checked before the first commit: no keys, tokens or `.env` files in the repository |

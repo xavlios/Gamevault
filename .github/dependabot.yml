@@ -22,3 +22,16 @@ updates:
         update-types:
           - "minor"
           - "patch"
+
+  # Keep the GitHub Actions used by the test workflow up to date too.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/New_York"
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "ci"
