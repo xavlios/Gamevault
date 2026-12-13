@@ -1,4 +1,6 @@
 // Pulls a user's Steam library into SQLite. Status and notes are never overwritten.
+import { refreshLibraryArt } from './art.js';
+
 // Review ratings are loaded separately, in the background, by reviewQueue.js.
 export function createSync(db, steamFor) {
   const upsert = db.prepare(`
@@ -33,6 +35,9 @@ export function createSync(db, steamFor) {
       }
       setAch.run(list.length || null, list.length ? list.filter((a) => a.achieved === 1).length : null, steamId, g.appid);
     }
+
+    // Game art paths: keyless, and a failure here never fails the sync.
+    try { await refreshLibraryArt(db, steam, steamId); } catch {}
 
     db.prepare('UPDATE users SET last_sync = ? WHERE steam_id = ?').run(Date.now(), steamId);
     return { games: games.length };

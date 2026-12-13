@@ -65,6 +65,7 @@ Later:
 - [ ] Release-date alerts for watchlist games
 
 ## Fixed
+- [x] 0.10.1: covers for newer games didn't load, because Steam moved their art to hashed paths; Gamevault now looks up each game's real image paths
 - [x] 0.3.1: a Steam error on one game's achievements no longer fails the whole sync (that game is skipped and keeps its old counts)
 
 ## Security (applies to every item above)

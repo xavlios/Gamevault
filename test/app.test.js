@@ -584,7 +584,8 @@ test('wishlist and store details use keyless Steam calls and parse prices, sales
     return new Response(JSON.stringify({ response: { store_items: [
       { appid: 620, name: 'Portal 2', is_free: false, release: { steam_release_date: 1303171200 },
         best_purchase_option: { final_price_in_cents: '199', original_price_in_cents: '999', discount_pct: 80, formatted_final_price: '$1.99', formatted_original_price: '$9.99' },
-        reviews: { summary_filtered: { review_count: 300000, percent_positive: 98, review_score_label: 'Overwhelmingly Positive' } } },
+        reviews: { summary_filtered: { review_count: 300000, percent_positive: 98, review_score_label: 'Overwhelmingly Positive' } },
+        assets: { asset_url_format: 'steam/apps/620/${FILENAME}?t=1790187113', header: 'header.jpg', library_capsule: 'library_600x900.jpg' } },
       { appid: 999, name: 'Soon', release: { is_coming_soon: true, coming_soon_display: 'Q1 2027' } },
       { appid: 5, name: 'Full price', best_purchase_option: { final_price_in_cents: '2999', formatted_final_price: '$29.99' } }
     ] } }));
@@ -594,7 +595,8 @@ test('wishlist and store details use keyless Steam calls and parse prices, sales
   const items = await steam.storeItems([620, 999, 5], 'GB');
   assert.deepEqual(items[0], { appid: 620, name: 'Portal 2', is_free: 0, coming_soon: 0, release_date: 1303171200, release_display: null,
     price_cents: 199, original_cents: 999, discount_pct: 80, price_text: '$1.99', original_text: '$9.99',
-    review_label: 'Overwhelmingly Positive', review_pct: 98, review_count: 300000 });
+    review_label: 'Overwhelmingly Positive', review_pct: 98, review_count: 300000,
+    header_path: 'steam/apps/620/header.jpg?t=1790187113', capsule_path: 'steam/apps/620/library_600x900.jpg?t=1790187113' });
   assert.equal(items[1].coming_soon, 1);
   assert.equal(items[1].release_display, 'Q1 2027');
   assert.equal(items[1].price_cents, null, 'no price before release');
@@ -602,6 +604,7 @@ test('wishlist and store details use keyless Steam calls and parse prices, sales
   for (const u of urls) assert.ok(!u.includes('KKKK') && !/[?&]key=/.test(u), 'no API key sent');
   const input = JSON.parse(new URL(urls[1]).searchParams.get('input_json'));
   assert.equal(input.context.country_code, 'GB');
+  assert.equal(input.data_request.include_assets, true);
   assert.deepEqual(input.ids, [{ appid: 620 }, { appid: 999 }, { appid: 5 }]);
 });
 
@@ -655,4 +658,65 @@ test('store country setting is validated', () => {
   assert.equal(loadConfig(base).storeCountry, 'US');
   assert.equal(loadConfig({ ...base, STORE_COUNTRY: 'gb' }).storeCountry, 'GB');
   assert.throws(() => loadConfig({ ...base, STORE_COUNTRY: 'USA' }), /STORE_COUNTRY/);
+});
+
+// ---- Game art from Steam's hashed asset paths ----
+test('asset paths: hashed and plain forms accepted, anything else rejected', async () => {
+  const { assetPaths } = await import('../src/steam.js');
+  const hash = 'a'.repeat(40);
+  assert.deepEqual(assetPaths({ asset_url_format: `steam/apps/4115450/${hash}/\${FILENAME}?t=1`, header: 'header.jpg', library_capsule: 'library_capsule.jpg', library_capsule_2x: 'library_capsule_2x.jpg' }),
+    { header_path: `steam/apps/4115450/${hash}/header.jpg?t=1`, capsule_path: `steam/apps/4115450/${hash}/library_capsule_2x.jpg?t=1` });
+  assert.deepEqual(assetPaths({ asset_url_format: 'steam/apps/620/${FILENAME}', header: 'header.jpg' }), { header_path: 'steam/apps/620/header.jpg', capsule_path: null });
+  for (const bad of [
+    { asset_url_format: 'https://evil.example/${FILENAME}', header: 'header.jpg' },
+    { asset_url_format: '//evil.example/steam/apps/1/${FILENAME}', header: 'header.jpg' },
+    { asset_url_format: 'steam/apps/1/../../x/${FILENAME}', header: 'header.jpg' },
+    { asset_url_format: 'steam/apps/1/${FILENAME}', header: '../header.jpg' },
+    { asset_url_format: 'steam/apps/1/${FILENAME}', header: 'header.svg' },
+    { asset_url_format: 'steam/apps/1/${FILENAME}', header: 'x.jpg?y=<script>' },
+    null, {}
+  ]) assert.equal(assetPaths(bad).header_path, null, JSON.stringify(bad));
+});
+
+test('library art: looked up 100 at a time, cached 30 days, delisted games remembered as no art', async () => {
+  const { refreshLibraryArt } = await import('../src/art.js');
+  const adb = openDb(':memory:');
+  adb.prepare("INSERT INTO users (steam_id, name) VALUES (?, 'x')").run(ME);
+  for (let appid = 1; appid <= 120; appid++) adb.prepare("INSERT INTO games (steam_id, appid, name) VALUES (?, ?, 'G')").run(ME, appid);
+  const calls = [];
+  const steam = { appArt: async (ids) => { calls.push(ids.length); return ids.filter((id) => id !== 7).map((appid) => ({ appid, header_path: `steam/apps/${appid}/header.jpg`, capsule_path: null })); } };
+  const t0 = Date.parse('2026-12-13T12:00:00Z');
+  await refreshLibraryArt(adb, steam, ME, t0);
+  assert.deepEqual(calls, [100, 20]);
+  assert.equal(adb.prepare('SELECT COUNT(*) AS n FROM app_art').get().n, 120);
+  assert.equal(adb.prepare('SELECT header_path FROM app_art WHERE appid = 7').get().header_path, null, 'delisted: cached with no art');
+  calls.length = 0;
+  await refreshLibraryArt(adb, steam, ME, t0 + 10 * 86_400_000);
+  assert.deepEqual(calls, [], 'cached');
+  await refreshLibraryArt(adb, steam, ME, t0 + 31 * 86_400_000);
+  assert.deepEqual(calls, [100, 20], 'refreshed after 30 days');
+});
+
+test('sync fetches library art, and an art failure never fails the sync', async () => {
+  const { createSync } = await import('../src/sync.js');
+  const sdb = openDb(':memory:');
+  sdb.prepare("INSERT INTO users (steam_id, name) VALUES (?, 'x')").run(ME);
+  const base = { summary: async () => null, achievements: async () => [],
+    ownedGames: async () => [{ appid: 1, name: 'G1', playtime_forever: 0, playtime_2weeks: 0, last_played: null }] };
+  await createSync(sdb, () => ({ ...base, appArt: async () => [{ appid: 1, header_path: 'steam/apps/1/header.jpg', capsule_path: null }] }))(ME);
+  assert.equal(sdb.prepare('SELECT header_path FROM app_art WHERE appid = 1').get().header_path, 'steam/apps/1/header.jpg');
+  sdb.prepare('DELETE FROM app_art').run();
+  assert.deepEqual(await createSync(sdb, () => ({ ...base, appArt: async () => { throw new Error('down'); } }))(ME), { games: 1 });
+});
+
+test('games, game page and shared lists return art paths', async () => {
+  db.prepare("INSERT INTO app_art (appid, header_path, capsule_path, checked_at) VALUES (10, 'steam/apps/10/header.jpg', 'steam/apps/10/library_600x900.jpg', 1) ON CONFLICT(appid) DO UPDATE SET header_path = excluded.header_path, capsule_path = excluded.capsule_path").run();
+  const games = await (await req('/api/games', { cookie: mine })).json();
+  assert.equal(games.find((g) => g.appid === 10).capsule_path, 'steam/apps/10/library_600x900.jpg');
+  assert.equal((await (await req('/api/games/10', { cookie: mine })).json()).header_path, 'steam/apps/10/header.jpg');
+  const { id } = await (await req('/api/lists', { cookie: mine, method: 'POST', body: { name: 'Art' } })).json();
+  await req(`/api/lists/${id}/items`, { cookie: mine, method: 'POST', body: { appid: 10 } });
+  const { shareUrl } = await (await req(`/api/lists/${id}/share`, { cookie: mine, method: 'POST' })).json();
+  const shared = await (await req(`/api/share/${shareUrl.split('/share/')[1]}`)).json();
+  assert.equal(shared.items[0].header_path, 'steam/apps/10/header.jpg');
 });

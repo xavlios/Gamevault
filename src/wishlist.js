@@ -1,5 +1,7 @@
 // A member's Steam wishlist, with store details (price, sale, release date, reviews) cached per game.
 // Both Steam calls are keyless, so the wishlist works for members who haven't added an API key.
+import { saveArt } from './art.js';
+
 const WISHLIST_TTL = 60 * 60_000; // re-read a member's wishlist at most hourly unless they press Refresh
 const STORE_TTL = 6 * 3_600_000; // prices and sales change, so store details are refreshed every 6 hours
 const BATCH = 100;
@@ -31,6 +33,7 @@ export function createWishlist(db, steam, { country = 'US' } = {}) {
     for (let i = 0; i < stale.length; i += BATCH) {
       const details = await steam.storeItems(stale.slice(i, i + BATCH), country);
       db.transaction(() => { for (const d of details) saveItem.run({ ...d, checked_at: now }); })();
+      saveArt(db, details, now);
     }
   }
 
@@ -45,8 +48,9 @@ export function createWishlist(db, steam, { country = 'US' } = {}) {
         try { await inFlight.get(steamId); } catch { error = 'Couldn’t reach Steam just now, so this is your last saved wishlist.'; }
       }
       const items = db.prepare(`SELECT w.appid, w.priority, w.date_added, s.name, s.is_free, s.coming_soon, s.release_date, s.release_display,
-          s.price_cents, s.original_cents, s.discount_pct, s.price_text, s.original_text, s.review_label, s.review_pct, s.review_count
-        FROM wishlist_items w LEFT JOIN store_items s ON s.appid = w.appid WHERE w.steam_id = ?`).all(steamId)
+          s.price_cents, s.original_cents, s.discount_pct, s.price_text, s.original_text, s.review_label, s.review_pct, s.review_count,
+          a.header_path, a.capsule_path
+        FROM wishlist_items w LEFT JOIN store_items s ON s.appid = w.appid LEFT JOIN app_art a ON a.appid = w.appid WHERE w.steam_id = ?`).all(steamId)
         .map((r) => ({ ...r, is_free: !!r.is_free, coming_soon: !!r.coming_soon }));
       const checkedAt = db.prepare('SELECT wishlist_checked_at FROM users WHERE steam_id = ?').get(steamId)?.wishlist_checked_at || null;
       return { items, checkedAt, country, error };

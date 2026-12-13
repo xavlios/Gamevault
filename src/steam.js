@@ -47,6 +47,20 @@ export async function verifyAssertion(query, baseUrl, state, { fetchFn = fetch, 
   return /^is_valid\s*:\s*true\s*$/m.test(text) ? match[1] : null;
 }
 
+// Steam serves game art from hashed paths that can't be guessed from the appid, so the store reports them:
+// assets.asset_url_format ("steam/apps/620/${FILENAME}?t=123", or with a 40-hex hash folder) plus a filename
+// per image. Paths are checked strictly before use and stored relative to Steam's asset host.
+const ASSET_PATH = /^steam\/apps\/\d+\/(?:[0-9a-f]{40}\/)?[A-Za-z0-9_.-]+\.(?:jpe?g|png|webp)(?:\?t=\d+)?$/;
+export function assetPaths(assets) {
+  const format = typeof assets?.asset_url_format === 'string' ? assets.asset_url_format : null;
+  const path = (file) => {
+    if (!format || typeof file !== 'string' || !/^[A-Za-z0-9_.-]+$/.test(file)) return null;
+    const p = format.replace('${FILENAME}', file);
+    return ASSET_PATH.test(p) ? p : null;
+  };
+  return { header_path: path(assets?.header), capsule_path: path(assets?.library_capsule_2x) || path(assets?.library_capsule) };
+}
+
 export function createSteamApi(apiKey, fetchFn = fetch) {
   async function call(path, params) {
     const url = `${API}${path}?${new URLSearchParams({ key: apiKey, format: 'json', ...params })}`;
@@ -125,7 +139,7 @@ export function createSteamApi(apiKey, fetchFn = fetch) {
       const r = await keylessCall('/IStoreBrowseService/GetItems/v1/', {
         ids: appids.map((appid) => ({ appid })),
         context: { language: 'english', country_code: countryCode, steam_realm: 1 },
-        data_request: { include_basic_info: true, include_release: true, include_reviews: true }
+        data_request: { include_basic_info: true, include_release: true, include_reviews: true, include_assets: true }
       });
       const cents = (v) => (v == null || v === '' ? null : Number(v));
       return (r.store_items || []).filter((s) => s.appid).map((s) => {
@@ -145,9 +159,20 @@ export function createSteamApi(apiKey, fetchFn = fetch) {
           original_text: typeof p.formatted_original_price === 'string' ? p.formatted_original_price : null,
           review_label: typeof rev.review_score_label === 'string' ? rev.review_score_label : null,
           review_pct: rev.percent_positive ?? null,
-          review_count: rev.review_count ?? null
+          review_count: rev.review_count ?? null,
+          ...assetPaths(s.assets)
         };
       });
+    },
+
+    // Just the image paths for up to 100 games (for library art).
+    async appArt(appids) {
+      const r = await keylessCall('/IStoreBrowseService/GetItems/v1/', {
+        ids: appids.map((appid) => ({ appid })),
+        context: { language: 'english', country_code: 'US', steam_realm: 1 },
+        data_request: { include_assets: true }
+      });
+      return (r.store_items || []).filter((s) => s.appid).map((s) => ({ appid: s.appid, ...assetPaths(s.assets) }));
     },
 
     async globalPercentages(appid) {

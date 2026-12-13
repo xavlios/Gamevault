@@ -83,6 +83,13 @@ export function openDb(path) {
       review_count    INTEGER,
       checked_at      INTEGER NOT NULL
     );
+    -- Where each game's art lives on Steam's asset host (paths from the store, see steam.js assetPaths).
+    CREATE TABLE IF NOT EXISTS app_art (
+      appid        INTEGER PRIMARY KEY,
+      header_path  TEXT,
+      capsule_path TEXT,
+      checked_at   INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS lists (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,
       steam_id     TEXT NOT NULL REFERENCES users(steam_id) ON DELETE CASCADE,

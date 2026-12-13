@@ -166,6 +166,8 @@ npm audit --omit=dev
 sudo systemctl restart gamevault
 ```
 
+**Upgrading to 0.10.1:** nothing to change. Press **Sync now** once so Gamevault looks up the image paths for your library; covers for newer games then load.
+
 **Upgrading to 0.10:** nothing required. There's a new **Wishlist** tab. Optionally set `STORE_COUNTRY` (default `US`) so prices show in your currency.
 
 **Upgrading to 0.9:** members now need their own Steam API key to sync. Anyone who hasn't added one yet will see a prompt on their Dashboard; their existing library stays as it is until they add a key and sync. The Admin page shows who still needs one. Your own syncs keep using `STEAM_API_KEY`.
@@ -261,6 +263,7 @@ Every item on this checklist was reviewed for Gamevault. Items marked **tested**
 
 - Achievement sync makes one Steam request per played game, so the first sync of a large library can take a minute or two.
 - Your Steam data is only as fresh as your last sync.
+- Game art: Steam stores newer games' images under hashed paths that can't be worked out from the game's ID, so Gamevault asks Steam's store for each game's real image paths (keyless, 100 games per request) during Sync and on the Wishlist, caches them for 30 days, and checks every path strictly before use. Older games still load from the classic addresses. A game with no art at all (some delisted games) shows a plain box.
 - The Wishlist comes from Steam's public `IWishlistService` and store details from `IStoreBrowseService`, neither of which needs an API key. Steam returns an empty wishlist both when it's empty and when the profile's Game details are private, so Gamevault can't tell those apart and says so on the page. A member's wishlist is re-read at most once an hour (or when they press Refresh, which is rate limited), and prices are cached for 6 hours, shared between members. Prices are for one store country (`STORE_COUNTRY`), so members in other countries see that country's prices.
 - Review ratings come from Steam's public reviews API (`IUserReviewsService`), which needs no API key, so lookups never use up anyone's key. Steam doesn't publish a "Recent reviews" rating through its API, so Gamevault counts the last 30 days of positive and negative reviews itself and labels them with Steam's thresholds; it can occasionally differ slightly from the store page. On a game page, the all-time rating is cached for 14 days and the recent numbers for 6 hours, shared by all members.
 - For the Dashboard chart, ratings load one game per second through a single server-wide queue, so a 600-game library takes about 10 minutes the first time; you can keep using Gamevault meanwhile. If Steam rate-limits the server, the queue waits a minute and retries. Ratings are cached per game for two weeks and shared between members, so a game is only looked up once however many of you own it.

@@ -150,3 +150,6 @@ td a { color: #F4F6F8; font-weight: 500; }
 .wish-amounts { display: flex; flex-direction: column; align-items: flex-end; font-variant-numeric: tabular-nums; }
 .wish-final { font-weight: 700; font-size: 16px; }
 #wish-sort { min-width: 220px; }
+
+/* An image with no art anywhere fades out, leaving the plain box behind it. */
+img.art-missing { opacity: 0; }

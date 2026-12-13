@@ -39,8 +39,28 @@ async function api(path, { method = 'GET', body } = {}) {
 
 const hours = (min) => `${(min / 60).toFixed(min >= 600 ? 0 : 1)} h`;
 const pct = (g) => (g.ach_total ? Math.round((g.ach_done / g.ach_total) * 100) : null);
-const cover = (appid) => `https://cdn.cloudflare.steamstatic.com/steam/apps/${appid}/header.jpg`;
-const portrait = (appid) => `https://cdn.cloudflare.steamstatic.com/steam/apps/${appid}/library_600x900.jpg`;
+// Game art. Steam keeps newer games' images under hashed paths that the server looks up (header_path,
+// capsule_path); the old appid-based addresses only work for older games, so they're the fallback.
+const ASSET_BASE = 'https://shared.akamai.steamstatic.com/store_item_assets/';
+const LEGACY = 'https://cdn.cloudflare.steamstatic.com/steam/apps/';
+function artUrls(item, kind = 'header') {
+  const urls = [];
+  if (kind === 'capsule') {
+    if (item.capsule_path) urls.push(ASSET_BASE + item.capsule_path);
+    urls.push(`${LEGACY}${item.appid}/library_600x900.jpg`);
+  }
+  if (item.header_path) urls.push(ASSET_BASE + item.header_path);
+  urls.push(`${LEGACY}${item.appid}/header.jpg`);
+  return [...new Set(urls)];
+}
+// An <img> that tries each address in turn, then fades out to show the plain box behind it.
+function artImg(item, kind, attrs = {}) {
+  const urls = artUrls(item, kind);
+  let i = 0;
+  const img = h('img', { ...attrs, src: urls[0], alt: '', loading: 'lazy',
+    onError: () => { if (++i < urls.length) img.src = urls[i]; else img.classList.add('art-missing'); } });
+  return img;
+}
 const ago = (ms) => {
   if (!ms) return 'never';
   const m = Math.round((Date.now() - ms) / 60000);
@@ -145,8 +165,7 @@ async function gamesScreen() {
 // Steam's tall library art, falling back to the wide header image for games that don't have it.
 function coverTile(g) {
   const p = pct(g);
-  const img = h('img', { src: portrait(g.appid), alt: '', loading: 'lazy',
-    onError: () => { if (!img.dataset.fallback) { img.dataset.fallback = '1'; img.src = cover(g.appid); } } });
+  const img = artImg(g, 'capsule');
   return h('a', { class: 'tile', href: `#/game/${g.appid}` },
     h('div', { class: 'tile-art' }, img, g.status !== 'Backlog' && h('span', { class: `status s-${g.status} tile-badge` }, g.status)),
     h('div', { class: 'tile-title' }, g.name),
@@ -273,7 +292,7 @@ function stat(label, value, hint) {
 function gameCard(g) {
   const p = pct(g);
   return h('a', { class: 'card', href: `#/game/${g.appid}` },
-    h('img', { src: cover(g.appid), alt: '', loading: 'lazy' }),
+    artImg(g, 'header'),
     h('div', { class: 'body' },
       h('strong', { style: 'font-size:15px' }, g.name),
       h('div', { class: 'row', style: 'color:var(--soft)' }, h('span', {}, `${hours(g.playtime_forever)} played`), p != null && h('span', {}, `${g.ach_done}/${g.ach_total} achievements`)),
@@ -302,7 +321,8 @@ async function gameScreen(appid) {
         h('h1', { style: 'font-size:36px;color:#fff;margin-top:8px' }, g.name),
         h('div', { style: 'color:#D2E4E1;font-size:14px' }, g.last_played ? `Last played ${new Date(g.last_played * 1000).toLocaleDateString()}` : 'Not played yet')),
       h('label', { class: 'field', for: 'status', style: 'color:#DDEDEA' }, 'Status', statusSel)));
-  hero.style.backgroundImage = `url("${cover(g.appid)}")`;
+  // Several layered backgrounds: whichever loads first from the top shows; missing ones are skipped.
+  hero.style.backgroundImage = artUrls(g).map((u) => `url("${u}")`).join(', ');
 
   show(
     hero,
@@ -625,7 +645,7 @@ function wishRow(w, rank) {
   const name = w.name || `App ${w.appid}`;
   const reviews = w.review_label && [w.review_label, w.review_pct != null ? `${w.review_pct}%` : null, w.review_count ? `${fmt(w.review_count)} reviews` : null].filter(Boolean).join(' \u00b7 ');
   return h('li', { class: 'panel wish-row' },
-    h('img', { src: cover(w.appid), alt: '', loading: 'lazy', class: 'wish-art' }),
+    artImg(w, 'header', { class: 'wish-art' }),
     h('div', { class: 'wish-info' },
       h('a', { class: 'wish-name', href: `https://store.steampowered.com/app/${w.appid}/`, target: '_blank', rel: 'noopener noreferrer' }, name),
       h('div', { class: 'sub' }, [rank ? `#${rank} on your list` : null,
@@ -721,6 +741,7 @@ async function listsScreen() {
 
 async function listScreen(id) {
   const [list, games, watch] = await Promise.all([api(`/lists/${id}`), api('/games'), api('/watchlist')]);
+  const artById = new Map(games.map((g) => [g.appid, g]));
   const msg = h('p', { class: 'sub', role: 'status' });
   const fail = (err) => { msg.textContent = err.message; };
   const reload = () => listScreen(id).catch(fail);
@@ -766,7 +787,7 @@ async function listScreen(id) {
   const ids = list.items.map((i) => i.id);
   const move = (from, to) => { const next = [...ids]; next.splice(to, 0, next.splice(from, 1)[0]); saveOrder(next); };
   const rows = list.items.map((it, idx) => {
-    const art = it.appid ? h('img', { src: cover(it.appid), alt: '', loading: 'lazy', style: 'width:120px;aspect-ratio:460/215;object-fit:cover;border-radius:6px;background:#222935' })
+    const art = it.appid ? artImg(artById.get(it.appid) || { appid: it.appid }, 'header', { style: 'width:120px;aspect-ratio:460/215;object-fit:cover;border-radius:6px;background:#222935' })
       : h('div', { 'aria-hidden': 'true', style: 'width:120px;aspect-ratio:460/215;border-radius:6px;background:#222935;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px' }, 'Watchlist');
     return h('li', { class: 'panel', style: `display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;padding:16px;${it.done ? 'opacity:.7' : ''}`,
       onDragover: (e) => e.preventDefault(),
@@ -832,7 +853,7 @@ async function shareScreen(token) {
     h('ol', { style: 'list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px' }, data.items.map((it, idx) => h('li', { class: 'panel',
       style: `display:flex;gap:16px;align-items:center;padding:14px;${it.done ? 'opacity:.6' : ''}${idx === next ? ';border-color:var(--accent)' : ''}` },
       h('span', { style: 'font:700 22px var(--head);width:32px;text-align:center' }, idx + 1),
-      it.appid ? h('img', { src: cover(it.appid), alt: '', loading: 'lazy', style: 'width:140px;aspect-ratio:460/215;object-fit:cover;border-radius:6px;background:#222935;flex:none' })
+      it.appid ? artImg(it, 'header', { style: 'width:140px;aspect-ratio:460/215;object-fit:cover;border-radius:6px;background:#222935;flex:none' })
         : h('div', { 'aria-hidden': 'true', style: 'width:140px;aspect-ratio:460/215;border-radius:6px;background:#222935;flex:none' }),
       h('div', { style: 'flex:1;min-width:0;display:flex;flex-direction:column;gap:4px' },
         h('div', { class: 'row' }, h('strong', { style: 'font-size:16px' }, it.title),

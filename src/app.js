@@ -279,8 +279,8 @@ export function createApp({ config, db, steamFor, serverSteam, syncFn, checkKey,
 
   api.get('/games', (req, res) => {
     res.json(db.prepare(`SELECT g.appid, g.name, g.playtime_forever, g.playtime_2weeks, g.last_played, g.ach_total, g.ach_done, g.status, g.notes,
-        r.review_desc, (r.total_positive IS NOT NULL) AS review_checked
-      FROM games g LEFT JOIN app_reviews r ON r.appid = g.appid
+        r.review_desc, (r.total_positive IS NOT NULL) AS review_checked, a.header_path, a.capsule_path
+      FROM games g LEFT JOIN app_reviews r ON r.appid = g.appid LEFT JOIN app_art a ON a.appid = g.appid
       WHERE g.steam_id = ? ORDER BY COALESCE(g.last_played, 0) DESC, g.name`).all(req.user.steam_id));
   });
 
@@ -291,7 +291,8 @@ export function createApp({ config, db, steamFor, serverSteam, syncFn, checkKey,
 
   api.get('/games/:appid', async (req, res) => {
     const appid = appidParam(req);
-    const game = db.prepare('SELECT * FROM games WHERE steam_id = ? AND appid = ?').get(req.user.steam_id, appid);
+    const game = db.prepare(`SELECT g.*, a.header_path, a.capsule_path FROM games g LEFT JOIN app_art a ON a.appid = g.appid
+      WHERE g.steam_id = ? AND g.appid = ?`).get(req.user.steam_id, appid);
     if (!game) throw httpError(404, 'Game not found in your library');
 
     const steam = steamFor(req.user.steam_id);

@@ -157,7 +157,8 @@ export function registerLists({ app, api, db, config, text, httpError, log, shar
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       name: list.name, description: list.description, owner: list.owner,
-      items: db.prepare('SELECT title, appid, public_note, planned_date, done FROM list_items WHERE list_id = ? ORDER BY position')
+      items: db.prepare(`SELECT i.title, i.appid, i.public_note, i.planned_date, i.done, a.header_path
+        FROM list_items i LEFT JOIN app_art a ON a.appid = i.appid WHERE i.list_id = ? ORDER BY i.position`)
         .all(list.id).map((i) => ({ ...i, done: !!i.done }))
     });
   });
