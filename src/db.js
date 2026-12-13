@@ -90,6 +90,16 @@ export function openDb(path) {
       capsule_path TEXT,
       checked_at   INTEGER NOT NULL
     );
+    -- IGDB time-to-beat averages per Steam game, in seconds (see ttb.js). Shared by every member.
+    CREATE TABLE IF NOT EXISTS time_to_beat (
+      appid        INTEGER PRIMARY KEY,
+      igdb_id      INTEGER,
+      main_s       INTEGER,
+      extra_s      INTEGER,
+      complete_s   INTEGER,
+      submissions  INTEGER NOT NULL DEFAULT 0,
+      checked_at   INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS lists (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,
       steam_id     TEXT NOT NULL REFERENCES users(steam_id) ON DELETE CASCADE,
@@ -132,6 +142,11 @@ export function openDb(path) {
   if (db.pragma('user_version', { simple: true }) < 1) {
     db.exec('DELETE FROM app_art WHERE header_path IS NULL AND capsule_path IS NULL');
     db.pragma('user_version = 1');
+  }
+  // Added in 0.11: a member's own time-to-beat for a game, in minutes, overriding IGDB's.
+  const gameCols = new Set(db.prepare('PRAGMA table_info(games)').all().map((c) => c.name));
+  for (const col of ['ttb_main_min', 'ttb_extra_min', 'ttb_complete_min']) {
+    if (!gameCols.has(col)) db.exec(`ALTER TABLE games ADD COLUMN ${col} INTEGER`);
   }
   // Added in 0.10: when each member's Steam wishlist was last fetched.
   if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'wishlist_checked_at')) {

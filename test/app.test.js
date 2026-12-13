@@ -822,3 +822,129 @@ test('wishlist games whose art was cleared get it back on the next refresh', asy
   const r = await w.get(ME, { force: true, now: t0 + 60_000 });
   assert.equal(r.items[0].header_path, `steam/apps/5/${'d'.repeat(40)}/header.jpg`);
 });
+
+// ---- Time to beat (IGDB) ----
+function fakeIgdbFetch({ tokenStatus = 200, failFirst } = {}) {
+  const calls = [];
+  let tokens = 0;
+  let failed = false;
+  const fn = async (url, opts) => {
+    calls.push({ url, body: String(opts.body), headers: opts.headers || {} });
+    if (url.startsWith('https://id.twitch.tv')) {
+      tokens++;
+      return tokenStatus === 200 ? new Response(JSON.stringify({ access_token: `tok${tokens}`, expires_in: 5000000 })) : new Response('{}', { status: tokenStatus });
+    }
+    if (failFirst && !failed) { failed = true; return new Response('{}', { status: failFirst }); }
+    if (url.endsWith('/external_games')) {
+      return new Response(JSON.stringify([{ game: 100, uid: '620' }, { game: 200, uid: '730' }, { game: 999, uid: '12345' }]));
+    }
+    if (url.endsWith('/game_time_to_beats')) {
+      return new Response(JSON.stringify([{ game_id: 100, hastily: 30600, normally: 47880, completely: 79200, count: 412 }]));
+    }
+    return new Response('[]');
+  };
+  return { fn, calls, tokens: () => tokens };
+}
+
+test('IGDB client: token, Steam id mapping, times in seconds, and only Steam app IDs sent', async () => {
+  const { createIgdb } = await import('../src/igdb.js');
+  const f = fakeIgdbFetch();
+  const igdb = createIgdb({ clientId: 'c'.repeat(30), clientSecret: 's'.repeat(30), fetchFn: f.fn, gapMs: 0 });
+  const out = await igdb.timeToBeat([620, 730, 1]);
+  assert.deepEqual(out.get(620), { igdb_id: 100, main_s: 30600, extra_s: 47880, complete_s: 79200, submissions: 412 });
+  assert.deepEqual(out.get(730), { igdb_id: 200, main_s: null, extra_s: null, complete_s: null, submissions: 0 }, 'on IGDB, no times yet');
+  assert.equal(out.has(1), false);
+  assert.equal(out.has(12345), false, 'ignores ids that were not asked for');
+
+  const [tokenCall, linkCall, ttbCall] = f.calls;
+  assert.match(tokenCall.url, /^https:\/\/id\.twitch\.tv\/oauth2\/token$/);
+  assert.match(tokenCall.body, /grant_type=client_credentials/);
+  assert.equal(linkCall.body, 'fields game,uid; where external_game_source = 1 & uid = ("620","730","1"); limit 500;');
+  assert.equal(linkCall.headers['Client-ID'], 'c'.repeat(30));
+  assert.equal(linkCall.headers.Authorization, 'Bearer tok1');
+  assert.equal(ttbCall.body, 'fields game_id,hastily,normally,completely,count; where game_id = (100,200); limit 500;');
+
+  await igdb.timeToBeat([620]);
+  assert.equal(f.tokens(), 1, 'token reused until it expires');
+});
+
+test('IGDB client: refreshes the token on 401 and retries once on 429; bad credentials fail clearly', async () => {
+  const { createIgdb } = await import('../src/igdb.js');
+  for (const status of [401, 429]) {
+    const f = fakeIgdbFetch({ failFirst: status });
+    const igdb = createIgdb({ clientId: 'c'.repeat(30), clientSecret: 's'.repeat(30), fetchFn: f.fn, gapMs: 0 });
+    assert.equal((await igdb.timeToBeat([620])).get(620).main_s, 30600, `recovers from ${status}`);
+  }
+  const bad = createIgdb({ clientId: 'c'.repeat(30), clientSecret: 's'.repeat(30), fetchFn: fakeIgdbFetch({ tokenStatus: 400 }).fn, gapMs: 0 });
+  await assert.rejects(bad.timeToBeat([620]), (err) => err.code === 'IGDB_AUTH');
+});
+
+test('time-to-beat cache: found times kept 30 days, games without times retried weekly, skipped when not set up', async () => {
+  const { refreshTimeToBeat } = await import('../src/ttb.js');
+  const tdb = openDb(':memory:');
+  const asked = [];
+  const igdb = { timeToBeat: async (ids) => { asked.push([...ids]); return new Map([[1, { igdb_id: 9, main_s: 3600, extra_s: 7200, complete_s: 10800, submissions: 5 }]]); } };
+  const t0 = Date.parse('2026-12-13T12:00:00Z');
+  await refreshTimeToBeat(tdb, igdb, [1, 2], t0);
+  assert.deepEqual(tdb.prepare('SELECT appid, main_s FROM time_to_beat ORDER BY appid').all().map((r) => ({ ...r })), [{ appid: 1, main_s: 3600 }, { appid: 2, main_s: null }]);
+  await refreshTimeToBeat(tdb, igdb, [1, 2], t0 + 86_400_000);
+  await refreshTimeToBeat(tdb, igdb, [1, 2], t0 + 8 * 86_400_000);
+  await refreshTimeToBeat(tdb, igdb, [1, 2], t0 + 31 * 86_400_000);
+  assert.deepEqual(asked, [[1, 2], [2], [1, 2]]);
+  await refreshTimeToBeat(tdb, null, [3], t0); // no Twitch credentials: nothing happens
+  assert.equal(tdb.prepare('SELECT COUNT(*) AS n FROM time_to_beat WHERE appid = 3').get().n, 0);
+});
+
+test('games API: IGDB times, your own times per field, time left, and validation', async () => {
+  db.prepare(`INSERT INTO time_to_beat (appid, igdb_id, main_s, extra_s, complete_s, submissions, checked_at) VALUES (10, 1, 18000, 36000, 54000, 50, ?)
+    ON CONFLICT(appid) DO UPDATE SET main_s = excluded.main_s, extra_s = excluded.extra_s, complete_s = excluded.complete_s, submissions = 50, checked_at = excluded.checked_at`).run(Date.now());
+  db.prepare("UPDATE games SET playtime_forever = 120, status = 'Playing', ttb_main_min = NULL, ttb_extra_min = NULL, ttb_complete_min = NULL WHERE steam_id = ? AND appid = 10").run(ME);
+  let g = await (await req('/api/games/10', { cookie: mine })).json();
+  assert.deepEqual(g.ttb, { main_min: 300, extra_min: 600, complete_min: 900, main_source: 'igdb', extra_source: 'igdb', complete_source: 'igdb', submissions: 50, left_min: 180, over_min: 0 });
+
+  assert.equal((await req('/api/games/10', { cookie: mine, method: 'PATCH', body: { ttb: { main: 1.5 } } })).status, 200);
+  g = await (await req('/api/games/10', { cookie: mine })).json();
+  assert.equal(g.ttb.main_min, 90);
+  assert.equal(g.ttb.main_source, 'you');
+  assert.equal(g.ttb.extra_source, 'igdb', 'other fields keep IGDB');
+  assert.equal(g.ttb.left_min, 0);
+  assert.equal(g.ttb.over_min, 30);
+
+  const friendView = await (await req('/api/games/10', { cookie: friends })).json();
+  assert.equal(friendView.ttb.main_source, 'igdb', 'your times are only yours');
+
+  for (const bad of [{ main: 0 }, { main: -2 }, { main: 10001 }, { main: '5' }, { speedrun: 1 }, [1], 'x']) {
+    assert.equal((await req('/api/games/10', { cookie: mine, method: 'PATCH', body: { ttb: bad } })).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await req('/api/games/10', { cookie: mine, method: 'PATCH', body: { ttb: { main: null } } })).status, 200);
+  g = await (await req('/api/games/10', { cookie: mine })).json();
+  assert.equal(g.ttb.main_source, 'igdb', 'null goes back to IGDB');
+
+  const list = await (await req('/api/games', { cookie: mine })).json();
+  const row = list.find((x) => x.appid === 10);
+  assert.equal(row.ttb.main_min, 300);
+  assert.equal('main_s' in row || 'ttb_main_min' in row, false, 'raw columns not exposed');
+  assert.equal((await (await req('/api/me', { cookie: mine })).json()).timeToBeat, false, 'reports when IGDB is not set up');
+});
+
+test('Twitch settings: both or neither, and the right shape', () => {
+  const base = { STEAM_API_KEY: 'A'.repeat(32), BASE_URL: BASE, OWNER_STEAM_ID: ME, SECRET_KEY: SECRET };
+  assert.equal(loadConfig(base).twitch, null);
+  assert.deepEqual(loadConfig({ ...base, TWITCH_CLIENT_ID: 'a'.repeat(30), TWITCH_CLIENT_SECRET: 'b'.repeat(30) }).twitch, { clientId: 'a'.repeat(30), clientSecret: 'b'.repeat(30) });
+  assert.throws(() => loadConfig({ ...base, TWITCH_CLIENT_ID: 'a'.repeat(30) }), /both/);
+  assert.throws(() => loadConfig({ ...base, TWITCH_CLIENT_ID: 'a b', TWITCH_CLIENT_SECRET: 'b'.repeat(30) }), /Twitch developer app/);
+});
+
+test('sync looks up time to beat when IGDB is set up, and its failure never fails the sync', async () => {
+  const { createSync } = await import('../src/sync.js');
+  const sdb = openDb(':memory:');
+  sdb.prepare("INSERT INTO users (steam_id, name) VALUES (?, 'x')").run(ME);
+  const steam = { summary: async () => null, achievements: async () => [], appArt: async () => [],
+    ownedGames: async () => [{ appid: 1, name: 'G', playtime_forever: 0, playtime_2weeks: 0, last_played: null }] };
+  await createSync(sdb, () => steam, { igdb: { timeToBeat: async () => new Map([[1, { igdb_id: 2, main_s: 60, extra_s: null, complete_s: null, submissions: 1 }]]) } })(ME);
+  assert.equal(sdb.prepare('SELECT main_s FROM time_to_beat WHERE appid = 1').get().main_s, 60);
+  const logged = [];
+  sdb.prepare('DELETE FROM time_to_beat').run();
+  assert.deepEqual(await createSync(sdb, () => steam, { igdb: { timeToBeat: async () => { throw new Error('igdb down'); } }, log: (e) => logged.push(e) })(ME), { games: 1 });
+  assert.deepEqual(logged, ['ttb_lookup_failed']);
+});

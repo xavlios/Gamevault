@@ -1,8 +1,9 @@
 // Pulls a user's Steam library into SQLite. Status and notes are never overwritten.
 import { refreshLibraryArt } from './art.js';
+import { refreshTimeToBeat } from './ttb.js';
 
 // Review ratings are loaded separately, in the background, by reviewQueue.js.
-export function createSync(db, steamFor) {
+export function createSync(db, steamFor, { igdb = null, log = () => {} } = {}) {
   const upsert = db.prepare(`
     INSERT INTO games (steam_id, appid, name, playtime_forever, playtime_2weeks, last_played)
     VALUES (@steam_id, @appid, @name, @playtime_forever, @playtime_2weeks, @last_played)
@@ -38,6 +39,8 @@ export function createSync(db, steamFor) {
 
     // Game art paths: keyless, and a failure here never fails the sync.
     try { await refreshLibraryArt(db, steam, steamId); } catch {}
+    // Time to beat from IGDB, when the owner set it up. Never fails the sync either.
+    try { await refreshTimeToBeat(db, igdb, games.map((g) => g.appid)); } catch (err) { log('ttb_lookup_failed', { steamId, error: err.message }); }
 
     db.prepare('UPDATE users SET last_sync = ? WHERE steam_id = ?').run(Date.now(), steamId);
     return { games: games.length };

@@ -33,6 +33,7 @@ Also see the [Privacy page](docs/screenshots/privacy.png) every server gets.
 - **Dashboard:** stat tiles, a **Status breakdown** donut (how many games are Backlog, Playing, Finished or Dropped) and a **Review sentiment** donut (how your games are rated on Steam, from Overwhelmingly Positive to Negative, with the share that are positive), plus your recently played games.
 - **All games tab:** browse your whole library as a **grid of cover art** (title, achievement % and hours under each cover) or as a **list** table, filtered by status and searchable. Your choice of view is remembered in that browser.
 - **Statuses and notes:** mark each game Backlog, Playing, Finished or Dropped, and keep private notes on it.
+- **Time to beat:** Main story, Main + extras and Completionist times from IGDB on every game page, with bars showing your playtime against each, a **Time left** estimate, and **Main story** and **Time left** columns in All games. Set your own times for any game (only you see them). Needs a free Twitch developer app; see step 4b.
 - **Game page:** Steam's **Recent reviews** (last 30 days) and **All reviews** ratings, each with the positive/negative split and counts; achievements sorted rarest first; and friends on the same server who also played it.
 - **Steam wishlist:** your Steam wishlist with current prices, sale discounts, release dates and review scores. Sort by your rank, date added, biggest discount, price, release date, review score or name; filter to On sale, Released, Coming soon or Free; and search. Works without an API key.
 - **Watchlist:** track games that aren't in your Steam library (unreleased, other platforms, jam games) with release date, platforms and notes.
@@ -42,7 +43,7 @@ Also see the [Privacy page](docs/screenshots/privacy.png) every server gets.
 - **Admin page:** the owner can add or remove people at any time. Removing someone signs them out immediately.
 - **Everyone brings their own API key:** each member adds their own free Steam API key in Settings before syncing, so nobody's syncs run down the owner's key.
 
-Planned: more for the Wishlist (historical low prices, sale alerts, prices in each member's own country), How Long to Beat times, "what should I play next" suggestions, more statuses and tags, and automatic refresh. See [TODO.md](TODO.md) for the full list.
+Planned: more for the Wishlist (historical low prices, sale alerts, prices in each member's own country), "what should I play next" suggestions, more statuses and tags, and automatic refresh. See [TODO.md](TODO.md) for the full list.
 
 ## Self-hosting your own Gamevault
 
@@ -92,6 +93,8 @@ Edit `.env`:
 | `OPERATOR_CONTACT` | No | Shown on the Privacy page: how members reach you about their data (an email or Discord handle). Recommended if people outside your household use it |
 | `HOSTED_IN` | No | Shown on the Privacy page: the country your server is in |
 | `STORE_COUNTRY` | No | Which country's Steam store prices the Wishlist shows, as a two-letter code (default `US`) |
+| `TWITCH_CLIENT_ID` | No | Your Twitch developer app's Client ID, for time to beat from IGDB (step 4b). Set both Twitch values or neither |
+| `TWITCH_CLIENT_SECRET` | No | Your Twitch developer app's Client Secret. Keep it as private as your Steam key |
 | `ALLOWED_STEAM_IDS` | No | Extra SteamID64s to add as members at startup, comma-separated. Usually you use invite links instead |
 | `PORT` | No | Port to listen on (default `3000`) |
 | `HOST` | No | Address to listen on (default `127.0.0.1`, only reachable through your reverse proxy) |
@@ -103,6 +106,24 @@ On Linux, lock the file down so only you can read it: `chmod 600 .env`.
 Back up `SECRET_KEY` somewhere safe, such as a password manager. If it's lost or changed, members' saved API keys can't be decrypted: Gamevault falls back to your key for them until they re-enter theirs.
 
 The app checks every variable at startup and refuses to start, with a clear message, if one is missing or malformed.
+
+### 4b. Optional: time to beat from IGDB
+
+Main story, Main + extras and Completionist times come from [IGDB](https://www.igdb.com), Twitch's game database. It's free but needs a Twitch developer app, which takes about two minutes:
+
+1. Sign in at https://dev.twitch.tv/console with a Twitch account. Twitch requires two-factor authentication to be turned on for the account before you can register an app.
+2. Click **Register Your Application**. Name it anything (for example `Gamevault-yourname`), set **OAuth Redirect URLs** to `http://localhost`, choose a category such as **Website Integration**, and set **Client Type** to **Confidential**.
+3. Open the app, copy the **Client ID**, then click **New Secret** and copy the secret.
+4. Add both to `.env`:
+
+   ```
+   TWITCH_CLIENT_ID=your-client-id
+   TWITCH_CLIENT_SECRET=your-client-secret
+   ```
+
+5. Restart Gamevault and press **Sync now**. Times are also looked up automatically when anyone opens their library.
+
+Without these, everything else works, and members can still type in their own times to beat.
 
 ### 5. Start it
 
@@ -170,6 +191,8 @@ npm ci
 npm audit --omit=dev
 sudo systemctl restart gamevault
 ```
+
+**Upgrading to 0.11:** nothing required. To show IGDB's times to beat, add `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` (step 4b), restart and press **Sync now**. The database adds its new columns on start.
 
 **Upgrading to 0.10.3:** nothing to change. Press **Refresh** on the Wishlist once to fill in any missing covers.
 
@@ -240,7 +263,7 @@ Every item on this checklist was reviewed for Gamevault. Items marked **tested**
 |---|---|
 | Authentication | Steam OpenID. A random one-time state value blocks forged logins, Steam itself confirms each login's signature, logins older than 5 minutes are rejected, and only members can get in. **Tested** |
 | Invite links | 256-bit random tokens, stored only as hashes, shown once, single-use and expiring after 7 days. Redeeming is one database transaction, so two people can't use the same link. At most 20 unused invites at a time. **Tested** |
-| API keys hidden | The server key lives only in `.env` and is used only for the owner and sign-in profile lookups; members must use their own key. Members' keys are checked with Steam, encrypted with AES-256-GCM and locked to their account, and never sent to any browser or logged. A key that doesn't decrypt for that member is never used. **Tested** |
+| API keys hidden | The server key lives only in `.env` and is used only for the owner and sign-in profile lookups; members must use their own key. Members' keys are checked with Steam, encrypted with AES-256-GCM and locked to their account, and never sent to any browser or logged. A key that doesn't decrypt for that member is never used. The optional Twitch app secret lives only in `.env`; the IGDB access token it buys is kept in memory only and renewed automatically. **Tested** |
 | Passwords hashed | Not applicable: Gamevault stores no passwords, because Steam handles sign-in |
 | Password reset links | Not applicable, for the same reason |
 | Secure session cookies | Random 256-bit tokens, stored only as SHA-256 hashes. Cookies are `HttpOnly` and `SameSite=Lax`, plus `Secure` with the `__Host-` prefix over HTTPS. They expire after 30 days, and every request re-checks membership, so removing someone ends their access immediately. **Tested** |
@@ -272,6 +295,7 @@ Every item on this checklist was reviewed for Gamevault. Items marked **tested**
 
 - Achievement sync makes one Steam request per played game, so the first sync of a large library can take a minute or two.
 - Your Steam data is only as fresh as your last sync.
+- Time to beat comes from IGDB's player-submitted averages, matched to each game by its Steam ID. Not every game has times on IGDB, especially new or small ones, and IGDB's numbers can differ from HowLongToBeat's. Times are cached for 30 days (games without times are retried weekly) and shared between members, and only Steam app IDs are sent to IGDB, never anything about members. Time left is your main-story time minus your playtime; Gamevault shows **Finished** for games you've marked Finished.
 - Game art: Steam stores newer games' images under hashed paths that can't be worked out from the game's ID, so Gamevault asks Steam's store for each game's real image paths (keyless, 100 games per request) during Sync, on every Wishlist refresh and automatically when you open your library (at most every 10 minutes), caches them for 30 days (games with no art are retried daily), and checks every path strictly before use. Older games still load from the classic addresses. A game with no art at all (some delisted games) shows a plain box.
 - The Wishlist comes from Steam's public `IWishlistService` and store details from `IStoreBrowseService`, neither of which needs an API key. Steam returns an empty wishlist both when it's empty and when the profile's Game details are private, so Gamevault can't tell those apart and says so on the page. A member's wishlist is re-read at most once an hour (or when they press Refresh, which is rate limited), and prices are cached for 6 hours, shared between members. Prices are for one store country (`STORE_COUNTRY`), so members in other countries see that country's prices.
 - Review ratings come from Steam's public reviews API (`IUserReviewsService`), which needs no API key, so lookups never use up anyone's key. Steam doesn't publish a "Recent reviews" rating through its API, so Gamevault counts the last 30 days of positive and negative reviews itself and labels them with Steam's thresholds; it can occasionally differ slightly from the store page. On a game page, the all-time rating is cached for 14 days and the recent numbers for 6 hours, shared by all members.

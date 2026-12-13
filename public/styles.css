@@ -153,3 +153,10 @@ td a { color: #F4F6F8; font-weight: 500; }
 
 /* An image with no art anywhere fades out, leaving the plain box behind it. */
 img.art-missing { opacity: 0; }
+
+/* Game page: how long to beat */
+.ttb-row { display: grid; grid-template-columns: 130px 1fr 110px; align-items: center; gap: 12px; font-size: 14px; }
+.ttb-label { color: var(--soft); }
+.ttb-value { min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; display: flex; gap: 6px; justify-content: flex-end; align-items: center; }
+.ttb-yours { font-size: 11px; padding: 2px 6px; border-radius: 8px; background: #262E3A; color: var(--teal); }
+.ttb-row .bar { height: 8px; }

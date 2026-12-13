@@ -6,6 +6,7 @@ import { createApp } from './app.js';
 import { createSteamFor } from './steamKeys.js';
 import { createReviewQueue } from './reviewQueue.js';
 import { createWishlist } from './wishlist.js';
+import { createIgdb } from './igdb.js';
 
 let config;
 try {
@@ -36,7 +37,10 @@ async function checkKey(key, steamId) {
 const reviewQueue = createReviewQueue(db, serverSteam, { log: (event, details) => console.warn(JSON.stringify({ at: new Date().toISOString(), event, ...details })) });
 // Wishlist calls are keyless too.
 const wishlist = createWishlist(db, serverSteam, { country: config.storeCountry });
-const app = createApp({ config, db, steamFor, serverSteam, checkKey, reviewQueue, wishlist, syncFn: createSync(db, steamFor) });
+// Time to beat from IGDB, only if the owner added Twitch app credentials.
+const igdb = config.twitch ? createIgdb(config.twitch) : null;
+const logLine = (event, details) => console.warn(JSON.stringify({ at: new Date().toISOString(), event, ...details }));
+const app = createApp({ config, db, steamFor, serverSteam, checkKey, reviewQueue, wishlist, igdb, syncFn: createSync(db, steamFor, { igdb, log: logLine }) });
 
 app.listen(config.port, config.host, () => {
   console.log(`Gamevault listening on http://${config.host}:${config.port} (public URL ${config.baseUrl})`);

@@ -37,6 +37,14 @@ export function loadConfig(env = process.env) {
   const storeCountry = (env.STORE_COUNTRY || 'US').trim().toUpperCase();
   if (!/^[A-Z]{2}$/.test(storeCountry)) errors.push('STORE_COUNTRY must be a two-letter country code, e.g. US, GB, CA');
 
+  // Optional: a Twitch developer app's credentials, for time-to-beat from IGDB. Both or neither.
+  const twitchId = (env.TWITCH_CLIENT_ID || '').trim();
+  const twitchSecret = (env.TWITCH_CLIENT_SECRET || '').trim();
+  if (!!twitchId !== !!twitchSecret) errors.push('Set both TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET for time-to-beat, or neither');
+  else if (twitchId && !(/^[a-z0-9]{20,40}$/i.test(twitchId) && /^[a-z0-9]{20,40}$/i.test(twitchSecret))) {
+    errors.push('TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET must be the letters-and-numbers values from your Twitch developer app');
+  }
+
   const port = Number(env.PORT || 3000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) errors.push('PORT must be a number between 1 and 65535');
 
@@ -58,6 +66,7 @@ export function loadConfig(env = process.env) {
     production: env.NODE_ENV !== 'development',
     operatorContact,
     storeCountry,
+    twitch: twitchId ? { clientId: twitchId, clientSecret: twitchSecret } : null,
     hostedIn
   };
 }

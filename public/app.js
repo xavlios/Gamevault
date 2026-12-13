@@ -38,6 +38,14 @@ async function api(path, { method = 'GET', body } = {}) {
 }
 
 const hours = (min) => `${(min / 60).toFixed(min >= 600 ? 0 : 1)} h`;
+// Time left to beat the main story, as a short label.
+function timeLeft(g) {
+  const t = g.ttb || {};
+  if (g.status === 'Finished') return 'Finished';
+  if (t.left_min == null) return '\u2014';
+  if (t.left_min > 0) return `~${hours(t.left_min)} left`;
+  return t.over_min > 0 ? `${hours(t.over_min)} past it` : 'Done';
+}
 const pct = (g) => (g.ach_total ? Math.round((g.ach_done / g.ach_total) * 100) : null);
 // Game art. Steam keeps newer games' images under hashed paths that the server looks up (header_path,
 // capsule_path); the old appid-based addresses only work for older games, so they're the fallback.
@@ -138,11 +146,13 @@ async function gamesScreen() {
     out.replaceChildren(view === 'grid'
       ? h('div', { class: 'cover-grid' }, rows.map(coverTile))
       : h('div', { class: 'panel table-wrap', style: 'padding:0' }, h('table', {},
-          h('thead', {}, h('tr', {}, ['Game', 'Status', 'Playtime', 'Achievements', 'Notes'].map((t) => h('th', { scope: 'col' }, t)))),
+          h('thead', {}, h('tr', {}, ['Game', 'Status', 'Playtime', 'Main story', 'Time left', 'Achievements', 'Notes'].map((t) => h('th', { scope: 'col' }, t)))),
           h('tbody', {}, rows.map((g) => h('tr', {},
             h('td', {}, h('a', { href: `#/game/${g.appid}` }, g.name)),
             h('td', {}, h('span', { class: `status s-${g.status}` }, g.status)),
             h('td', {}, hours(g.playtime_forever)),
+            h('td', {}, g.ttb?.main_min ? hours(g.ttb.main_min) : '\u2014'),
+            h('td', {}, timeLeft(g)),
             h('td', {}, g.ach_total ? `${g.ach_done} / ${g.ach_total}` : '\u2014'),
             h('td', {}, g.notes ? (g.notes.length > 60 ? g.notes.slice(0, 60) + '\u2026' : g.notes) : '\u2014')))))));
   }
@@ -214,6 +224,66 @@ function donut(title, slices, caption, footer = null) {
       : h('p', { class: 'empty' }, 'No data yet. It fills in as your library syncs.'),
     total > 0 && h('p', { class: 'donut-caption' }, caption),
     footer);
+}
+
+// Game page: how long to beat, with your playtime against each time, and your own times if you set them.
+function ttbPanel(g) {
+  const t = g.ttb || {};
+  const panel = h('section', { class: 'panel', style: 'display:flex;flex-direction:column;gap:16px' });
+  const rows = [['Main story', 'main'], ['Main + extras', 'extra'], ['Completionist', 'complete']];
+  const any = rows.some(([, k]) => t[`${k}_min`] != null);
+
+  function view() {
+    panel.replaceChildren(
+      h('div', { class: 'row' }, h('h2', { style: 'font-size:18px' }, 'How long to beat'),
+        h('button', { class: 'btn ghost', type: 'button', style: 'min-height:36px', onClick: edit }, any ? 'Edit times' : 'Add your own times')),
+      any
+        ? h('div', { style: 'display:flex;flex-direction:column;gap:12px' }, rows.map(([label, k]) => {
+            const min = t[`${k}_min`];
+            const pctDone = min ? Math.min(100, Math.round(((g.playtime_forever || 0) / min) * 100)) : 0;
+            return h('div', { class: 'ttb-row' },
+              h('span', { class: 'ttb-label' }, label),
+              h('div', { class: 'bar', role: 'progressbar', 'aria-label': `${label}: your playtime against the time to beat`, 'aria-valuenow': pctDone, 'aria-valuemin': 0, 'aria-valuemax': 100 },
+                h('div', { style: `width:${pctDone}%` })),
+              h('span', { class: 'ttb-value' }, min ? hours(min) : '\u2014', t[`${k}_source`] === 'you' && h('span', { class: 'ttb-yours' }, 'yours')));
+          }))
+        : h('p', { class: 'empty', style: 'padding:0' }, me.timeToBeat ? 'No time-to-beat data for this game yet.' : 'Time to beat isn\u2019t set up on this server yet.', ' You can add your own times.'),
+      h('p', { class: 'sub', style: 'margin:0' },
+        `Bars show your ${hours(g.playtime_forever || 0)} of playtime against each time. `,
+        me.timeToBeat ? ['Averages from ', h('a', { href: 'https://www.igdb.com', target: '_blank', rel: 'noopener noreferrer' }, 'IGDB'), t.submissions ? ` (${fmt(t.submissions)} player submissions).` : '.'] : null));
+  }
+
+  function edit() {
+    const msg = h('p', { class: 'sub', role: 'status', style: 'margin:0' });
+    const inputs = rows.map(([label, k]) => {
+      const yours = t[`${k}_source`] === 'you' ? t[`${k}_min`] / 60 : null;
+      const igdb = t[`${k}_source`] === 'igdb' ? t[`${k}_min`] / 60 : null;
+      const input = h('input', { class: 'input', type: 'number', id: `ttb-${k}`, min: 0.1, max: 10000, step: 0.5, inputmode: 'decimal',
+        value: yours != null ? Math.round(yours * 10) / 10 : '', placeholder: igdb != null ? `${Math.round(igdb * 10) / 10} (IGDB)` : 'Hours' });
+      return [k, h('label', { class: 'field', for: `ttb-${k}` }, `${label} (hours)`, input), input];
+    });
+    const save = async (body) => {
+      try { await api(`/games/${g.appid}`, { method: 'PATCH', body: { ttb: body } }); route(); }
+      catch (err) { msg.textContent = err.message; }
+    };
+    panel.replaceChildren(
+      h('h2', { style: 'font-size:18px' }, 'Your times to beat'),
+      h('p', { class: 'sub', style: 'margin:0' }, 'Only you see these. Leave a box empty to use IGDB\u2019s time.'),
+      h('form', { style: 'display:flex;flex-direction:column;gap:14px', onSubmit: (e) => {
+        e.preventDefault();
+        save(Object.fromEntries(inputs.map(([k, , input]) => [k, input.value === '' ? null : Number(input.value)])));
+      } },
+        h('div', { class: 'grid', style: '--min:180px;gap:12px' }, inputs.map(([, field]) => field)),
+        h('div', { class: 'row', style: 'justify-content:flex-start' },
+          h('button', { class: 'btn', type: 'submit' }, 'Save times'),
+          h('button', { class: 'btn ghost', type: 'button', onClick: view }, 'Cancel'),
+          rows.some(([, k]) => t[`${k}_source`] === 'you') && h('button', { class: 'link', type: 'button', onClick: () => save({ main: null, extra: null, complete: null }) }, 'Use IGDB\u2019s times'))),
+      msg);
+    panel.querySelector('input')?.focus();
+  }
+
+  view();
+  return panel;
 }
 
 // Game page: Steam's recent (last 30 days) and all-time review ratings, with the positive/negative split.
@@ -329,7 +399,9 @@ async function gameScreen(appid) {
     h('div', { class: 'grid' },
       stat('Playtime', hours(g.playtime_forever)),
       stat('Last 2 weeks', hours(g.playtime_2weeks)),
-      stat('Achievements', p != null ? `${p}%` : '—', g.ach_total ? `${g.ach_done} of ${g.ach_total}` : 'None for this game')),
+      stat('Achievements', p != null ? `${p}%` : '—', g.ach_total ? `${g.ach_done} of ${g.ach_total}` : 'None for this game'),
+      stat('Time left', timeLeft(g), g.ttb?.left_min != null && g.status !== 'Finished' ? 'to beat the main story' : null)),
+    ttbPanel(g),
     reviewsPanel(g.reviews),
     h('div', { class: 'row', style: 'align-items:flex-start;gap:28px' },
       h('section', { class: 'panel', style: 'flex:999 1 480px;min-width:0' },
@@ -491,7 +563,7 @@ async function privacyScreen() {
     h('h2', {}, 'What is stored'),
     li('Your SteamID, Steam display name and avatar link, from your public Steam profile.',
       'Your Steam library: games owned, playtime, last played dates and achievement counts. Gamevault only fetches it when you sign in, press Sync or open a game\u2019s page.',
-      'What you add: game statuses, notes, watchlist entries and play lists.',
+      'What you add: game statuses, notes, your own times to beat, watchlist entries and play lists.',
       'Your Steam wishlist (which games, their order and when you added them), fetched when you open the Wishlist page. It needs your Steam profile\u2019s Game details to be public.',
       'Your own Steam API key, which members add in Settings to sync. It is encrypted and never shown again.',
       'Sign-in sessions, stored only as one-way hashes.',
@@ -505,6 +577,7 @@ async function privacyScreen() {
       'If you share a play list, anyone with its link can see that list\u2019s games, order, dates, public notes and progress. Never your private notes. You can turn sharing off at any time.'),
     h('h2', {}, 'Other services'),
     li('Gamevault calls the Steam Web API to read your library, achievements and review ratings.',
+      'If the server owner set it up, Gamevault asks IGDB (Twitch\u2019s game database) for time-to-beat averages. Only Steam game IDs are sent, never anything about you.',
       'Your browser loads game cover images and avatars from Steam\u2019s image servers, and fonts from Google Fonts. Those services see your IP address when they do.'),
     h('p', {}, 'Gamevault uses a single sign-in cookie and stores your All games view choice in your browser. There are no ads, analytics or tracking.'),
     h('h2', {}, 'Where it is stored'),

@@ -9,6 +9,7 @@ import { encrypt } from './secrets.js';
 import { registerLists } from './lists.js';
 import { ratingLabel } from './reviews.js';
 import { refreshLibraryArt } from './art.js';
+import { refreshTimeToBeat } from './ttb.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
 const SESSION_DAYS = 30;
@@ -46,7 +47,7 @@ function httpError(status, message) {
 // if a member hasn't added a key yet. serverSteam is used only for the one profile lookup at sign-in and for review
 // ratings, which send no API key at all.
 // checkKey(key, steamId) resolves true if Steam accepts the key.
-export function createApp({ config, db, steamFor, serverSteam, syncFn, checkKey, reviewQueue, wishlist, verifyLogin = verifyAssertion }) {
+export function createApp({ config, db, steamFor, serverSteam, syncFn, checkKey, reviewQueue, wishlist, igdb = null, verifyLogin = verifyAssertion }) {
   const app = express();
   app.set('trust proxy', config.trustProxy);
   app.disable('x-powered-by');
@@ -221,7 +222,8 @@ export function createApp({ config, db, steamFor, serverSteam, syncFn, checkKey,
       syncing: syncing.has(u.steam_id), syncError: syncErrors.get(u.steam_id) || null,
       isOwner: u.steam_id === config.ownerSteamId, hasOwnKey: !!u.api_key_enc,
       needsKey: !steamFor(u.steam_id),
-      reviews: reviewQueue.status(u.steam_id)
+      reviews: reviewQueue.status(u.steam_id),
+      timeToBeat: !!igdb
     });
   });
 
@@ -278,22 +280,47 @@ export function createApp({ config, db, steamFor, serverSteam, syncFn, checkKey,
     res.status(202).json({ syncing: true });
   });
 
-  // Art lookups heal on their own: missing art is looked up (keyless) when the library is opened, at most every
+  // Missing art (keyless) and time-to-beat (IGDB, if set up) are looked up when the library is opened, at most every
   // 10 minutes per member, waiting up to 8 s so covers usually show on the same visit.
   const artCheckedAt = new Map();
   async function healArt(steamId) {
     if (Date.now() - (artCheckedAt.get(steamId) || 0) < 10 * 60_000) return;
     artCheckedAt.set(steamId, Date.now());
-    const job = refreshLibraryArt(db, serverSteam, steamId).catch((err) => log('art_lookup_failed', { steamId, error: err.message }));
+    const appids = db.prepare('SELECT appid FROM games WHERE steam_id = ?').all(steamId).map((r) => r.appid);
+    const job = Promise.all([
+      refreshLibraryArt(db, serverSteam, steamId).catch((err) => log('art_lookup_failed', { steamId, error: err.message })),
+      refreshTimeToBeat(db, igdb, appids).catch((err) => log('ttb_lookup_failed', { steamId, error: err.message }))
+    ]);
     await Promise.race([job, new Promise((r) => setTimeout(r, 8000))]);
+  }
+
+  // Time to beat in minutes: the member's own time where they set one, otherwise IGDB's. Time left is measured
+  // against the main story (or main + extras if that's all there is). Raw columns are folded into one ttb object.
+  const TTB_SQL = 't.main_s, t.extra_s, t.complete_s, t.submissions AS ttb_submissions, g.ttb_main_min, g.ttb_extra_min, g.ttb_complete_min';
+  const toMin = (secs) => (secs ? Math.round(secs / 60) : null);
+  function withTtb(row) {
+    const { main_s, extra_s, complete_s, ttb_submissions, ttb_main_min, ttb_extra_min, ttb_complete_min, ...rest } = row;
+    const pick = (mine, igdbSecs) => (mine != null ? { min: mine, source: 'you' } : igdbSecs ? { min: toMin(igdbSecs), source: 'igdb' } : { min: null, source: null });
+    const main = pick(ttb_main_min, main_s), extra = pick(ttb_extra_min, extra_s), complete = pick(ttb_complete_min, complete_s);
+    const target = main.min ?? extra.min;
+    return {
+      ...rest,
+      ttb: {
+        main_min: main.min, extra_min: extra.min, complete_min: complete.min,
+        main_source: main.source, extra_source: extra.source, complete_source: complete.source,
+        submissions: ttb_submissions || 0,
+        left_min: target == null ? null : Math.max(0, target - (rest.playtime_forever || 0)),
+        over_min: target == null ? null : Math.max(0, (rest.playtime_forever || 0) - target)
+      }
+    };
   }
 
   api.get('/games', async (req, res) => {
     await healArt(req.user.steam_id);
     res.json(db.prepare(`SELECT g.appid, g.name, g.playtime_forever, g.playtime_2weeks, g.last_played, g.ach_total, g.ach_done, g.status, g.notes,
-        r.review_desc, (r.total_positive IS NOT NULL) AS review_checked, a.header_path, a.capsule_path
-      FROM games g LEFT JOIN app_reviews r ON r.appid = g.appid LEFT JOIN app_art a ON a.appid = g.appid
-      WHERE g.steam_id = ? ORDER BY COALESCE(g.last_played, 0) DESC, g.name`).all(req.user.steam_id));
+        r.review_desc, (r.total_positive IS NOT NULL) AS review_checked, a.header_path, a.capsule_path, ${TTB_SQL}
+      FROM games g LEFT JOIN app_reviews r ON r.appid = g.appid LEFT JOIN app_art a ON a.appid = g.appid LEFT JOIN time_to_beat t ON t.appid = g.appid
+      WHERE g.steam_id = ? ORDER BY COALESCE(g.last_played, 0) DESC, g.name`).all(req.user.steam_id).map(withTtb));
   });
 
   const appidParam = (req) => {
@@ -303,9 +330,10 @@ export function createApp({ config, db, steamFor, serverSteam, syncFn, checkKey,
 
   api.get('/games/:appid', async (req, res) => {
     const appid = appidParam(req);
-    const game = db.prepare(`SELECT g.*, a.header_path, a.capsule_path FROM games g LEFT JOIN app_art a ON a.appid = g.appid
-      WHERE g.steam_id = ? AND g.appid = ?`).get(req.user.steam_id, appid);
-    if (!game) throw httpError(404, 'Game not found in your library');
+    const row = db.prepare(`SELECT g.*, a.header_path, a.capsule_path, ${TTB_SQL} FROM games g LEFT JOIN app_art a ON a.appid = g.appid
+      LEFT JOIN time_to_beat t ON t.appid = g.appid WHERE g.steam_id = ? AND g.appid = ?`).get(req.user.steam_id, appid);
+    if (!row) throw httpError(404, 'Game not found in your library');
+    const game = withTtb(row);
 
     const steam = steamFor(req.user.steam_id);
     const [mine, global, reviews] = await Promise.all([
@@ -364,6 +392,23 @@ export function createApp({ config, db, steamFor, serverSteam, syncFn, checkKey,
     const result = db.prepare(`UPDATE games SET status = COALESCE(?, status), notes = COALESCE(?, notes)
       WHERE steam_id = ? AND appid = ?`).run(status ?? null, notes ?? null, req.user.steam_id, appid);
     if (!result.changes) throw httpError(404, 'Game not found in your library');
+
+    // Your own time to beat, in hours: {main, extra, complete}. A number sets it, null goes back to IGDB's,
+    // a missing key leaves it as it is.
+    if (req.body.ttb !== undefined) {
+      const t = req.body.ttb;
+      if (!t || typeof t !== 'object' || Array.isArray(t)) throw httpError(400, 'ttb must be an object');
+      const cols = { main: 'ttb_main_min', extra: 'ttb_extra_min', complete: 'ttb_complete_min' };
+      for (const key of Object.keys(t)) if (!cols[key]) throw httpError(400, `Unknown time-to-beat field: ${key}`);
+      for (const [key, col] of Object.entries(cols)) {
+        if (!(key in t)) continue;
+        const v = t[key];
+        if (v !== null && !(typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 10_000)) {
+          throw httpError(400, 'Times must be between 0 and 10,000 hours');
+        }
+        db.prepare(`UPDATE games SET ${col} = ? WHERE steam_id = ? AND appid = ?`).run(v === null ? null : Math.max(1, Math.round(v * 60)), req.user.steam_id, appid);
+      }
+    }
     res.json({ ok: true });
   });
 
