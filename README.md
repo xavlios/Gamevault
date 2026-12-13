@@ -35,7 +35,7 @@ Also see the [Privacy page](docs/screenshots/privacy.png) every server gets.
 - **Privacy page and Delete my account:** a public Privacy page explains what's stored, who can see it and how to delete it. Any member can permanently delete their own account and data from Settings. A footer on every page notes that Gamevault isn't affiliated with Valve.
 - **Invite links:** the owner sends friends one-time links that expire after 7 days. No config edits or restarts.
 - **Admin page:** the owner can add or remove people at any time. Removing someone signs them out immediately.
-- **Bring your own API key:** each person can save their own Steam API key, so their syncs don't use the owner's.
+- **Everyone brings their own API key:** each member adds their own free Steam API key in Settings before syncing, so nobody's syncs run down the owner's key.
 
 Planned: wishlist deals, How Long to Beat times, "what should I play next" suggestions, more statuses and tags, and automatic refresh. See [TODO.md](TODO.md) for the full list.
 
@@ -162,6 +162,8 @@ npm audit --omit=dev
 sudo systemctl restart gamevault
 ```
 
+**Upgrading to 0.9:** members now need their own Steam API key to sync. Anyone who hasn't added one yet will see a prompt on their Dashboard; their existing library stays as it is until they add a key and sync. The Admin page shows who still needs one. Your own syncs keep using `STEAM_API_KEY`.
+
 **Upgrading to 0.8:** nothing required. Optionally set `OPERATOR_CONTACT` and `HOSTED_IN` in `.env` so the Privacy page shows them.
 
 **Upgrading to 0.7:** nothing to change. Press **Sync now** (or **Load reviews** on the Review sentiment chart) once, and every missing review rating loads in the background.
@@ -204,12 +206,14 @@ Gamevault is invite-only, so a public address is fine: anyone can reach the sign
 
 ### Members' own Steam API keys
 
-By default, every sync uses the owner's `STEAM_API_KEY`. Any member can open **Settings** and save their own key instead (from https://steamcommunity.com/dev/apikey). After that, their syncs and game pages use their key, and the owner's key is only used for them if they remove theirs.
+Every member except the owner must add their own Steam API key before Gamevault can sync their library or show their achievements. This keeps the owner's `STEAM_API_KEY` from being used up by everyone else's syncs. Until they add one, members see an **Add your Steam API key** prompt on the Dashboard, and their library syncs as soon as they save it in **Settings**. Getting a key is free and takes a minute at https://steamcommunity.com/dev/apikey.
+
+The owner's key is still used for two small things: one profile lookup when someone signs in, for their name and avatar, and the owner's own syncs. Steam review ratings don't use any API key.
 
 - Gamevault checks the key with Steam before saving it.
 - The key is encrypted with AES-256-GCM using `SECRET_KEY`, locked to that member's account, and never sent back to any browser, including theirs.
-- The Admin page shows whether each member uses their own key or the server key, but never the key itself.
-- Whoever runs the server could still decrypt saved keys, because they hold `SECRET_KEY`. Members should only add a key to a server whose owner they trust. A member can remove their key at any time, and can revoke it on Steam's site.
+- The Admin page shows which members have added a key ("Their own") and who still needs to ("Not added"), but never the key itself.
+- Whoever runs the server could still decrypt saved keys, because they hold `SECRET_KEY`. Members should only add a key to a server whose owner they trust. A member can remove their key at any time (they then can't sync until they add one again), and can revoke it on Steam's site.
 
 ## Security
 
@@ -219,7 +223,7 @@ Every item on this checklist was reviewed for Gamevault. Items marked **tested**
 |---|---|
 | Authentication | Steam OpenID. A random one-time state value blocks forged logins, Steam itself confirms each login's signature, logins older than 5 minutes are rejected, and only members can get in. **Tested** |
 | Invite links | 256-bit random tokens, stored only as hashes, shown once, single-use and expiring after 7 days. Redeeming is one database transaction, so two people can't use the same link. At most 20 unused invites at a time. **Tested** |
-| API keys hidden | The server key lives only in `.env`. Members' own keys are checked with Steam, encrypted with AES-256-GCM and locked to their account, and never sent to any browser or logged. **Tested** |
+| API keys hidden | The server key lives only in `.env` and is used only for the owner and sign-in profile lookups; members must use their own key. Members' keys are checked with Steam, encrypted with AES-256-GCM and locked to their account, and never sent to any browser or logged. A key that doesn't decrypt for that member is never used. **Tested** |
 | Passwords hashed | Not applicable: Gamevault stores no passwords, because Steam handles sign-in |
 | Password reset links | Not applicable, for the same reason |
 | Secure session cookies | Random 256-bit tokens, stored only as SHA-256 hashes. Cookies are `HttpOnly` and `SameSite=Lax`, plus `Secure` with the `__Host-` prefix over HTTPS. They expire after 30 days, and every request re-checks membership, so removing someone ends their access immediately. **Tested** |

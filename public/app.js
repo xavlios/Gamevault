@@ -75,15 +75,15 @@ async function libraryScreen() {
   const total = games.reduce((a, g) => a + g.playtime_forever, 0);
   const recentMin = games.reduce((a, g) => a + g.playtime_2weeks, 0);
 
-  const syncBtn = h('button', { class: 'btn', type: 'button', disabled: me.syncing, onClick: syncNow }, me.syncing ? 'Syncing\u2026' : 'Sync now');
+  const syncBtn = h('button', { class: 'btn', type: 'button', disabled: me.syncing || me.needsKey, onClick: syncNow }, me.syncing ? 'Syncing\u2026' : 'Sync now');
   const recent = games.filter((g) => g.playtime_2weeks > 0).slice(0, 3);
 
   show(
     h('div', { class: 'row' },
       h('div', {}, h('h1', {}, 'Dashboard'), h('div', { class: 'sub' }, `Last synced with Steam ${ago(me.lastSync)}`)),
       syncBtn),
-    me.syncError && h('p', { class: 'notice', role: 'alert' }, me.syncError),
-    !games.length && !me.syncing && !me.syncError && h('p', { class: 'empty' }, 'Nothing here yet. Press Sync now to pull your Steam library.'),
+    me.needsKey ? keyNotice() : me.syncError && h('p', { class: 'notice', role: 'alert' }, me.syncError),
+    !games.length && !me.syncing && !me.syncError && !me.needsKey && h('p', { class: 'empty' }, 'Nothing here yet. Press Sync now to pull your Steam library.'),
     h('div', { class: 'grid' },
       stat('Games owned', games.length),
       stat('Total playtime', hours(total), `${hours(recentMin)} in the last 2 weeks`),
@@ -93,7 +93,7 @@ async function libraryScreen() {
     recent.length && h('section', {},
       h('h2', { style: 'font-size:20px;margin-bottom:14px' }, 'Continue playing'),
       h('div', { class: 'grid', style: '--min:260px' }, recent.map(gameCard))),
-    games.length > 0 && h('a', { href: '#/games', class: 'btn ghost', style: 'display:inline-flex;align-items:center;align-self:flex-start' }, `See all ${games.length} games \u2192`));
+    games.length > 0 && h('a', { href: '#/games', class: 'btn ghost', style: 'display:inline-flex;align-items:center;align-self:flex-start' }, `See all ${games.length} ${games.length === 1 ? 'game' : 'games'} \u2192`));
 
   if (me.syncing || me.reviews?.running) pollSync();
 }
@@ -322,6 +322,7 @@ async function gameScreen(appid) {
                 h('div', { class: 'sub', style: 'font-size:12px' },
                   [a.achieved ? `Unlocked ${a.unlocked ? new Date(a.unlocked * 1000).toLocaleDateString() : ''}` : 'Locked',
                    a.percent != null ? `${a.percent.toFixed(1)}% of players` : null].filter(Boolean).join(' · '))))))
+          : g.needsKey ? h('p', { class: 'empty' }, h('a', { href: '#/settings' }, 'Add your Steam API key'), ' to see your achievements.')
           : h('p', { class: 'empty' }, 'This game has no Steam achievements.')),
       h('aside', { style: 'flex:1 1 300px;display:flex;flex-direction:column;gap:20px' },
         h('section', { class: 'panel', style: 'display:flex;flex-direction:column;gap:12px' },
@@ -399,26 +400,38 @@ async function settingsScreen() {
     msg.textContent = 'Checking the key with Steam\u2026';
     try {
       await api('/me/api-key', { method: 'PUT', body: { key: input.value } });
-      me.hasOwnKey = true;
+      const firstKey = me.needsKey;
+      me = await api('/me');
       input.value = '';
+      // First key added: pull their library straight away.
+      if (firstKey) { await api('/sync', { method: 'POST' }).catch(() => {}); location.hash = '#/dashboard'; return; }
       settingsScreen();
     } catch (err) { msg.textContent = err.message; save.disabled = false; }
   } },
     h('h2', { style: 'font-size:18px' }, 'Your Steam API key'),
     h('p', { class: 'sub', style: 'margin:0' },
       me.hasOwnKey ? 'Your syncs use your own key. It is stored encrypted and never shown again.'
-        : me.isOwner ? 'Your syncs use the server key from .env. Friends can add their own here so their syncs use their key.'
-        : 'Your syncs currently use the server owner\u2019s key. Add your own so they use yours instead.'),
+        : me.isOwner ? 'Your syncs use the server key from .env. Members must add their own key here before they can sync, so your key isn\u2019t shared.'
+        : 'Gamevault needs your own Steam API key to sync your library and show achievements. Each member uses their own, so no one\u2019s key runs out.'),
     h('p', { class: 'sub', style: 'margin:0' }, 'Get one at ', h('a', { href: 'https://steamcommunity.com/dev/apikey', target: '_blank', rel: 'noopener noreferrer' }, 'steamcommunity.com/dev/apikey'), '. Only the server owner could ever read it, so only add it to a server you trust.'),
     h('label', { class: 'field', for: 'apikey' }, me.hasOwnKey ? 'New key' : 'API key', input),
     h('div', { class: 'row', style: 'justify-content:flex-start' }, save,
       me.hasOwnKey && h('button', { class: 'btn ghost', type: 'button', onClick: async () => {
-        if (!confirm('Remove your key? Syncs will use the server owner\u2019s key again.')) return;
-        try { await api('/me/api-key', { method: 'DELETE' }); me.hasOwnKey = false; settingsScreen(); }
+        if (!confirm(me.isOwner ? 'Remove your key? Your syncs will use the server key from .env again.'
+          : 'Remove your key? You won\u2019t be able to sync or see achievements until you add one again.')) return;
+        try { await api('/me/api-key', { method: 'DELETE' }); me = await api('/me'); settingsScreen(); }
         catch (err) { msg.textContent = err.message; }
       } }, 'Remove my key')),
     msg);
   show(h('div', {}, h('h1', {}, 'Settings')), form, deleteAccountPanel());
+}
+
+// Shown to members who haven't added their own Steam API key yet.
+function keyNotice() {
+  return h('div', { class: 'notice', role: 'status', style: 'display:flex;flex-direction:column;gap:10px' },
+    h('strong', {}, 'Add your Steam API key to get started'),
+    h('span', {}, 'Each member uses their own free Steam API key, so syncs never share one key\u2019s limit. It takes about a minute: get a key at steamcommunity.com/dev/apikey, then paste it in Settings. Your library syncs as soon as you save it.'),
+    h('div', {}, h('a', { class: 'btn', href: '#/settings', style: 'display:inline-flex;align-items:center' }, 'Add my API key')));
 }
 
 function deleteAccountPanel() {
@@ -459,7 +472,7 @@ async function privacyScreen() {
     li('Your SteamID, Steam display name and avatar link, from your public Steam profile.',
       'Your Steam library: games owned, playtime, last played dates and achievement counts. Gamevault only fetches it when you sign in, press Sync or open a game\u2019s page.',
       'What you add: game statuses, notes, watchlist entries and play lists.',
-      'Your own Steam API key, if you add one in Settings. It is encrypted and never shown again.',
+      'Your own Steam API key, which members add in Settings to sync. It is encrypted and never shown again.',
       'Sign-in sessions, stored only as one-way hashes.',
       'Steam review ratings for games. These are about games, not people.',
       'Security logs (sign-in attempts, blocked requests, rate limits), which can include your IP address and SteamID.'),
@@ -537,7 +550,7 @@ async function adminScreen() {
           h('td', {}, m.name || 'Not signed in yet', m.is_owner && ' (you)'),
           h('td', {}, m.steam_id),
           h('td', {}, date(m.added_at)),
-          h('td', {}, m.own_key ? 'Their own' : 'Server key'),
+          h('td', {}, m.own_key ? 'Their own' : m.is_owner ? 'Server key' : 'Not added (can\u2019t sync)'),
           h('td', {}, !m.is_owner && h('div', { class: 'row', style: 'justify-content:flex-start' },
             h('button', { class: 'link', type: 'button', onClick: () => confirm(`Remove ${m.name || m.steam_id}? They are signed out now and can't sign in again. Their notes are kept in case you add them back.`)
               && act(() => api(`/admin/members/${m.steam_id}`, { method: 'DELETE' }))() }, 'Remove'),
@@ -762,6 +775,10 @@ document.getElementById('logout').addEventListener('click', async () => {
   render();
 });
 window.addEventListener('hashchange', route);
+
+// The menu's height leaves room for the pinned footer, whose height changes when its text wraps.
+const footer = document.querySelector('.site-footer');
+new ResizeObserver(() => document.documentElement.style.setProperty('--footer-h', `${footer.offsetHeight}px`)).observe(footer);
 
 me = await fetch('/api/me').then((r) => (r.ok ? r.json() : null)).catch(() => null);
 render();

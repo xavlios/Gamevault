@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { openDb, seedMembers } from '../src/db.js';
 import { encrypt, decrypt } from '../src/secrets.js';
 import { createReviewQueue } from '../src/reviewQueue.js';
+import { createSteamFor } from '../src/steamKeys.js';
 import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { verifyAssertion, loginUrl } from '../src/steam.js';
@@ -50,7 +51,8 @@ before(async () => {
   const app = createApp({
     config, db, syncFn: async () => { syncCalls++; },
     reviewQueue: appQueue,
-    steamFor: (id) => { usedKeys.push(id); return fakeSteam; },
+    steamFor: createSteamFor({ db, config, makeClient: (key) => { usedKeys.push(key); return fakeSteam; }, serverClient: fakeSteam }),
+    serverSteam: fakeSteam,
     checkKey: async (key) => key === 'B'.repeat(32),
     verifyLogin: async () => nextLogin
   });
@@ -246,7 +248,7 @@ test('a user can save their own Steam key: checked, encrypted, never returned', 
 
   usedKeys.length = 0;
   await req('/api/games/10', { cookie: friends });
-  assert.ok(usedKeys.includes(FRIEND), 'Steam calls for this user go through their own client');
+  assert.ok(usedKeys.includes('B'.repeat(32)), 'Steam calls for this member use their own key');
 
   assert.equal((await req('/api/me/api-key', { cookie: friends, method: 'DELETE' })).status, 200);
   assert.equal((await (await req('/api/me', { cookie: friends })).json()).hasOwnKey, false);
@@ -527,4 +529,40 @@ test('a member can delete their own account and everything stored about them', a
 test('the owner cannot delete their own account', async () => {
   assert.equal((await req('/api/me', { cookie: mine, method: 'DELETE', body: { confirm: 'DELETE' } })).status, 400);
   assert.equal((await req('/api/me', { cookie: mine })).status, 200);
+});
+
+// ---- Members must bring their own Steam API key ----
+test('a member without their own key cannot sync, and is told to add one; the owner uses the server key', async () => {
+  db.prepare('UPDATE users SET api_key_enc = NULL WHERE steam_id = ?').run(FRIEND);
+  const me2 = await (await req('/api/me', { cookie: friends })).json();
+  assert.equal(me2.needsKey, true);
+  const res = await req('/api/sync', { cookie: friends, method: 'POST' });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /Add your own Steam API key/);
+
+  usedKeys.length = 0;
+  const g = await (await req('/api/games/10', { cookie: friends })).json();
+  assert.equal(g.needsKey, true);
+  assert.deepEqual(g.achievements, [], 'no achievements fetched on anyone else\'s key');
+  assert.deepEqual(usedKeys, []);
+
+  assert.equal((await (await req('/api/me', { cookie: mine })).json()).needsKey, false, 'owner uses STEAM_API_KEY');
+});
+
+test('key policy: own key first, server key only for the owner, nothing for other members', () => {
+  const kdb = openDb(':memory:');
+  for (const id of [ME, FRIEND, NEWBIE]) kdb.prepare("INSERT INTO users (steam_id, name) VALUES (?, 'x')").run(id);
+  kdb.prepare('UPDATE users SET api_key_enc = ? WHERE steam_id = ?').run(encrypt(config.secretKey, 'C'.repeat(32), FRIEND), FRIEND);
+  kdb.prepare('UPDATE users SET api_key_enc = ? WHERE steam_id = ?').run(encrypt(config.secretKey, 'D'.repeat(32), ME), NEWBIE); // encrypted for someone else
+  const steamFor = createSteamFor({ db: kdb, config, makeClient: (key) => ({ key }), serverClient: { key: 'server' } });
+  assert.deepEqual(steamFor(ME), { key: 'server' });
+  assert.deepEqual(steamFor(FRIEND), { key: 'C'.repeat(32) });
+  assert.equal(steamFor(NEWBIE), null, 'a key that does not decrypt for this member is not used');
+  assert.equal(steamFor(STRANGER), null);
+});
+
+test('sync refuses to run for a member without a key', async () => {
+  const { createSync } = await import('../src/sync.js');
+  const sdb = openDb(':memory:');
+  await assert.rejects(createSync(sdb, () => null)(FRIEND), (err) => err.code === 'NO_KEY');
 });

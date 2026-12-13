@@ -16,8 +16,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 .shell { display: flex; flex-direction: column; min-height: 100vh; }
 .frame { flex: 1; display: flex; flex-wrap: wrap; }
-.nav { flex: 1 1 220px; max-width: 260px; background: #151A21; padding: 28px 20px; display: flex; flex-direction: column; gap: 6px; }
+/* The menu stays in view while the page scrolls, so the profile card at its foot is always visible.
+   --footer-h is kept in sync with the footer's real height by app.js. */
+.nav { flex: 1 1 220px; max-width: 260px; background: #151A21; padding: 28px 20px; display: flex; flex-direction: column; gap: 6px;
+  position: sticky; top: 0; align-self: flex-start; height: calc(100vh - var(--footer-h, 52px)); height: calc(100dvh - var(--footer-h, 52px)); overflow-y: auto; z-index: 15; }
 .nav[hidden] { display: none; }
+.nav-links { display: flex; flex-direction: column; gap: 6px; }
 .nav a { padding: 12px; border-radius: 8px; color: #B3BAC5; }
 .nav a[aria-current="page"] { background: #222935; color: #F4F6F8; font-weight: 600; }
 .brand { font: 700 22px var(--head); padding: 0 12px 24px; }
@@ -27,10 +31,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
 main { flex: 999 1 560px; min-width: 0; padding: 32px 40px; display: flex; flex-direction: column; gap: 28px; outline: none; }
 main:focus-visible { outline: none; }
 @media (max-width: 700px) {
-  .nav { max-width: none; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px; padding: 12px 16px; }
-  .brand { padding: 0 8px 0 0; font-size: 20px; }
-  .nav a { padding: 10px 12px; }
-  .me { margin: 0 0 0 auto; padding: 6px 10px; background: none; }
+  /* Phone: logo and profile on one row, page links in a single sideways-scrolling row below. */
+  .nav { max-width: none; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 8px 12px; height: auto; flex-basis: 100%; }
+  .brand { padding: 0; font-size: 19px; }
+  .me { order: 1; margin: 0 0 0 auto; padding: 4px 0; background: none; }
+  .me > div { display: flex; align-items: center; gap: 10px; }
+  .me .avatar { width: 28px; height: 28px; }
+  .nav-links { order: 2; flex: 1 1 100%; flex-direction: row; gap: 2px; overflow-x: auto; scrollbar-width: none; margin: 0 -4px; }
+  .nav-links::-webkit-scrollbar { display: none; }
+  .nav a { padding: 10px 10px; white-space: nowrap; }
   main { padding: 24px 16px; }
 }
 [role="status"]:empty { display: none; }
@@ -119,10 +128,11 @@ td a { color: #F4F6F8; font-weight: 500; }
 .review-counts .swatch { display: inline-block; width: 10px; height: 10px; vertical-align: -1px; margin-right: 4px; }
 .review-loader { display: flex; flex-direction: column; gap: 8px; }
 
-.site-footer { display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: space-between; padding: 18px 40px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+/* Always visible: pinned to the bottom of the window. */
+.site-footer { position: sticky; bottom: 0; z-index: 20; background: var(--bg); display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: space-between; padding: 18px 40px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .prose { max-width: 760px; display: flex; flex-direction: column; gap: 14px; line-height: 1.6; }
 .prose h2 { font-size: 20px; margin-top: 10px; }
 .prose ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
 .prose p { margin: 0; }
 .danger { border-color: #5a2a2a; }
-@media (max-width: 700px) { .site-footer { padding: 16px; } }
+@media (max-width: 700px) { .site-footer { padding: 8px 16px; gap: 2px 12px; font-size: 11px; } }

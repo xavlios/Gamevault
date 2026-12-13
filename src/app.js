@@ -11,6 +11,7 @@ import { ratingLabel } from './reviews.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
 const SESSION_DAYS = 30;
+const NEEDS_KEY = 'Add your own Steam API key in Settings to sync your library.';
 const INVITE_DAYS = 7;
 const STEAM_ID = /^\d{17}$/;
 
@@ -40,9 +41,11 @@ function httpError(status, message) {
   return Object.assign(new Error(message), { status, expose: true });
 }
 
-// steamFor(steamId) returns a Steam API client using that user's own key if they saved one, else the server's.
+// steamFor(steamId) returns a Steam API client using that member's own key, the server key for the owner, or null
+// if a member hasn't added a key yet. serverSteam is used only for the one profile lookup at sign-in and for review
+// ratings, which send no API key at all.
 // checkKey(key, steamId) resolves true if Steam accepts the key.
-export function createApp({ config, db, steamFor, syncFn, checkKey, reviewQueue, verifyLogin = verifyAssertion }) {
+export function createApp({ config, db, steamFor, serverSteam, syncFn, checkKey, reviewQueue, verifyLogin = verifyAssertion }) {
   const app = express();
   app.set('trust proxy', config.trustProxy);
   app.disable('x-powered-by');
@@ -66,7 +69,8 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, reviewQueue,
       })
       .catch((err) => {
         log('sync_failed', { steamId, error: err.message });
-        syncErrors.set(steamId, err.status === 401 || err.status === 403
+        syncErrors.set(steamId, err.code === 'NO_KEY' ? NEEDS_KEY
+          : err.status === 401 || err.status === 403
           ? 'Steam rejected the API key used for your sync. Check or remove your key in Settings.'
           : 'Sync failed. Steam may be down; try again in a few minutes.');
       })
@@ -181,7 +185,7 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, reviewQueue,
       return res.redirect('/?error=not-allowed');
     }
 
-    const profile = (await steamFor(steamId).summary(steamId).catch(() => null)) || { name: 'Steam user', avatar: null };
+    const profile = (await serverSteam.summary(steamId).catch(() => null)) || { name: 'Steam user', avatar: null };
     db.prepare(`INSERT INTO users (steam_id, name, avatar) VALUES (?, ?, ?)
       ON CONFLICT(steam_id) DO UPDATE SET name = excluded.name, avatar = excluded.avatar`).run(steamId, profile.name, profile.avatar);
 
@@ -192,7 +196,7 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, reviewQueue,
 
     res.setHeader('Set-Cookie', [...clear, `${cookieName}=${token}; Max-Age=${SESSION_DAYS * 86_400}; ${cookieAttrs}`]);
     const user = db.prepare('SELECT last_sync FROM users WHERE steam_id = ?').get(steamId);
-    if (!user.last_sync) startSync(steamId);
+    if (!user.last_sync && steamFor(steamId)) startSync(steamId);
     res.redirect('/');
   });
 
@@ -213,6 +217,7 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, reviewQueue,
       steamId: u.steam_id, name: u.name, avatar: u.avatar, lastSync: u.last_sync,
       syncing: syncing.has(u.steam_id), syncError: syncErrors.get(u.steam_id) || null,
       isOwner: u.steam_id === config.ownerSteamId, hasOwnKey: !!u.api_key_enc,
+      needsKey: !steamFor(u.steam_id),
       reviews: reviewQueue.status(u.steam_id)
     });
   });
@@ -257,6 +262,7 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, reviewQueue,
   });
 
   api.post('/sync', syncLimiter, (req, res) => {
+    if (!steamFor(req.user.steam_id)) throw httpError(400, NEEDS_KEY);
     startSync(req.user.steam_id);
     res.status(202).json({ syncing: true });
   });
@@ -278,10 +284,11 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, reviewQueue,
     const game = db.prepare('SELECT * FROM games WHERE steam_id = ? AND appid = ?').get(req.user.steam_id, appid);
     if (!game) throw httpError(404, 'Game not found in your library');
 
+    const steam = steamFor(req.user.steam_id);
     const [mine, global, reviews] = await Promise.all([
-      steamFor(req.user.steam_id).achievements(req.user.steam_id, appid).catch(() => []),
-      steamFor(req.user.steam_id).globalPercentages(appid),
-      gameReviews(appid, steamFor(req.user.steam_id))
+      steam ? steam.achievements(req.user.steam_id, appid).catch(() => []) : [],
+      steam ? steam.globalPercentages(appid) : new Map(),
+      gameReviews(appid, serverSteam)
     ]);
     const achievements = mine
       .map((a) => ({
@@ -295,7 +302,7 @@ export function createApp({ config, db, steamFor, syncFn, checkKey, reviewQueue,
       FROM games g JOIN users u ON u.steam_id = g.steam_id
       WHERE g.appid = ? AND g.steam_id != ? AND g.playtime_forever > 0`).all(appid, req.user.steam_id);
 
-    res.json({ ...game, steam_id: undefined, achievements, friends, reviews });
+    res.json({ ...game, steam_id: undefined, achievements, friends, reviews, needsKey: !steam });
   });
 
   // All-time and last-30-days review ratings for the game page. Cached per game (shared by members):

@@ -11,6 +11,7 @@ export function createSync(db, steamFor) {
 
   return async function syncUser(steamId) {
     const steam = steamFor(steamId);
+    if (!steam) throw Object.assign(new Error('No Steam API key'), { code: 'NO_KEY' });
     const profile = await steam.summary(steamId);
     if (profile) db.prepare('UPDATE users SET name = ?, avatar = ? WHERE steam_id = ?').run(profile.name, profile.avatar, steamId);
 

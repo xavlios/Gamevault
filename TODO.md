@@ -52,6 +52,8 @@ Later:
 
 ## Public hosting
 - [x] 0.8: Privacy page, "not affiliated with Valve" footer, and Delete my account
+- [x] 0.9: Members must use their own Steam API key; the owner's key only covers the owner and sign-in profile lookups
+- [x] 0.9: Footer pinned to the bottom of the window; menu and profile card stay in view while scrolling (compact two-row header on phones)
 - [ ] Real visitor IPs behind Cloudflare: a trusted-proxy setting plus Caddy config, so rate limits and logs see each visitor's real IP
 - [ ] Self-host the fonts instead of loading them from Google Fonts
 - [ ] Daily Steam API call counter on the Admin page (Steam allows 100,000 calls a day per key)
